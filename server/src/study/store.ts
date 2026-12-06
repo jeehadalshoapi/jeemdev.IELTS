@@ -10,16 +10,18 @@ import {
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Db } from '../db/client';
+import { folderIdsByLesson } from './folders';
 import { lessons, mistakes, planDays, tests, vocabResults, vocabSets } from '../db/schema';
 import { HttpError } from '../http/errors';
 
 /* ---------------------------------------------------------------- lessons */
 
-const lessonSummary = (r: typeof lessons.$inferSelect, dates: Map<number, string> = new Map()): LessonSummary => ({
+const lessonSummary = (r: typeof lessons.$inferSelect, dates: Map<number, string> = new Map(), folders: Map<string, string[]> = new Map()): LessonSummary => ({
   id: r.id, title: r.title, day: r.day, week: r.week, skill: r.skill, kind: r.kind,
   summary: r.document.summary ?? null, updatedAt: r.updatedAt.toISOString(), createdAt: r.createdAt.toISOString(),
   date: r.day !== null ? dates.get(r.day) ?? null : null,
-  favorite: r.favorite
+  favorite: r.favorite,
+  folders: folders.get(r.id) ?? []
 });
 
 function lessonColumns(l: Lesson) {
@@ -52,13 +54,15 @@ export async function setLessonFavorite(db: Db, id: string, favorite: boolean): 
   return done.length > 0;
 }
 
-export async function listLessons(db: Db, f: { week?: string; day?: number; skill?: string; kind?: string; favorite?: boolean } = {}): Promise<LessonSummary[]> {
+export async function listLessons(db: Db, f: { week?: string; day?: number; skill?: string; kind?: string; favorite?: boolean; folderId?: string } = {}): Promise<LessonSummary[]> {
   const rows = await db.select().from(lessons).orderBy(asc(lessons.day), asc(lessons.title));
   // the study date of each day comes from the plan (Phase 14: the Lessons page filters by it)
   const dates = new Map((await db.select({ day: planDays.day, date: planDays.date }).from(planDays)).map(d => [d.day, d.date] as const));
+  const folders = await folderIdsByLesson(db);
   return rows.filter(r => (f.week === undefined || r.week?.toLowerCase() === f.week.toLowerCase()) && (f.day === undefined || r.day === f.day)
     && (f.skill === undefined || r.skill === f.skill) && (f.kind === undefined || r.kind === f.kind)
-    && (f.favorite === undefined || r.favorite === f.favorite)).map(r => lessonSummary(r, dates));
+    && (f.favorite === undefined || r.favorite === f.favorite)
+    && (f.folderId === undefined || (folders.get(r.id) ?? []).includes(f.folderId))).map(r => lessonSummary(r, dates, folders));
 }
 
 export async function getLesson(db: Db, id: string): Promise<LessonView | null> {
@@ -69,7 +73,7 @@ export async function getLesson(db: Db, id: string): Promise<LessonView | null> 
   const testRows = testIds.length ? await db.select({ id: tests.id, title: tests.title, skill: tests.skill, status: tests.status }).from(tests).where(inArray(tests.id, testIds)) : [];
   const setRows = setIds.length ? await db.select({ id: vocabSets.id, theme: vocabSets.theme, number: vocabSets.number }).from(vocabSets).where(inArray(vocabSets.id, setIds)) : [];
   return {
-    lesson: row.document, updatedAt: row.updatedAt.toISOString(), favorite: row.favorite,
+    lesson: row.document, updatedAt: row.updatedAt.toISOString(), favorite: row.favorite, folders: (await folderIdsByLesson(db)).get(row.id) ?? [],
     tests: testIds.map(i => testRows.find(t => t.id === i)).filter(t => !!t),
     vocabularySets: setIds.map(i => setRows.find(s => s.id === i)).filter(s => !!s)
   };

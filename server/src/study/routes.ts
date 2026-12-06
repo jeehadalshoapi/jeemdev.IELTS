@@ -1,11 +1,13 @@
 /* Website API for lessons, the vocabulary bank and the mistakes log (Phase 8). Mounted behind the login. */
-import { BlockPatch, LessonFavoriteBody, MISTAKE_CATEGORIES, MistakePatch, MistakeReviewBody, TodayQuery, WordPatch, type MistakeCategory } from '@ielts/shared';
+import { BlockPatch, LessonFavoriteBody, LessonFoldersBody, MISTAKE_CATEGORIES, MistakePatch, MistakeReviewBody, TodayQuery, WordPatch, type MistakeCategory } from '@ielts/shared';
 import { getPlan, today, updateBlock } from './plan';
 import type { Router } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db/client';
 import { notFound } from '../http/errors';
+import { createFolder, deleteFolder, listFolders, setLessonFolders, updateFolder } from './folders';
 import { listMastery } from './mastery';
+import { isUuid } from '../attempts/service';
 import { makeQuiz } from './vocab-quiz';
 import { getLesson, getVocabSet, listLessons, setLessonFavorite, listMistakes, listVocabSets, reviewMistake, updateMistake, updateWord } from './store';
 
@@ -33,6 +35,24 @@ export function mountStudyRoutes(api: Router, db: Db): void {
     const { favorite } = LessonFavoriteBody.parse(req.body ?? {});
     if (!(await setLessonFavorite(db, req.params.id, favorite))) throw notFound('Lesson not found');
     res.json({ ok: true, favorite });
+  });
+
+  /* ---------- lesson folders (Phase 16) ---------- */
+  api.get('/lesson-folders', async (_req, res) => { res.json(await listFolders(db)); });
+  api.post('/lesson-folders', async (req, res) => { res.status(201).json(await createFolder(db, req.body ?? {})); });
+  api.patch('/lesson-folders/:id', async (req, res) => {
+    if (!isUuid(req.params.id)) throw notFound('Folder not found');
+    await updateFolder(db, req.params.id, req.body ?? {});
+    res.json({ ok: true });
+  });
+  api.delete('/lesson-folders/:id', async (req, res) => {
+    if (!isUuid(req.params.id)) throw notFound('Folder not found');
+    await deleteFolder(db, req.params.id);
+    res.json({ ok: true });
+  });
+  api.put('/lessons/:id/folders', async (req, res) => {
+    const { folderIds } = LessonFoldersBody.parse(req.body ?? {});
+    res.json({ ok: true, folders: await setLessonFolders(db, req.params.id, folderIds) });
   });
 
   api.get('/vocab/sets', async (_req, res) => { res.json(await listVocabSets(db)); });

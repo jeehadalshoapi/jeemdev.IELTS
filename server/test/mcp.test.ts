@@ -381,6 +381,21 @@ describe('study tools (Phase 8): lessons, vocabulary, mistakes log', () => {
     expect((await me.get('/api/lessons/nope')).status).toBe(404);
   });
 
+  it('folders: add_to_folder creates the folder by name, list_lessons and get_lesson show folder names and filter by folder', async () => {
+    const add = await callTool(token, 'add_to_folder', { folder: 'Writing method', lessonIds: [LESSON.id, 'ghost'], color: 'teal' });
+    expect(add.isError).toBe(false);
+    expect(add.data).toMatchObject({ created: true, added: [LESSON.id], folder: { name: 'Writing method', color: 'teal', lessons: 1 } });
+    expect(add.data.warning).toContain('ghost');
+    const inFolder = await callTool(token, 'list_lessons', { folder: 'writing METHOD' });
+    expect(inFolder.data.lessons.map((l: { id: string }) => l.id)).toEqual([LESSON.id]);
+    expect(inFolder.data.lessons[0].folders).toEqual(['Writing method']);
+    expect(inFolder.data.folders).toEqual([{ name: 'Writing method', color: 'teal', lessons: 1 }]);
+    expect((await callTool(token, 'get_lesson', { id: LESSON.id })).data.folders).toEqual(['Writing method']);
+    expect((await callTool(token, 'list_lessons', { folder: 'Nope' })).text).toContain('Folders: Writing method');
+    const out = await callTool(token, 'add_to_folder', { folder: 'Writing method', lessonIds: [LESSON.id], remove: true });
+    expect(out.data.removed).toEqual([LESSON.id]);
+  });
+
   it('vocabulary: save a set, keep word statuses when it is replaced, record a self-test (weak words), update a word', async () => {
     const set = { id: 'set-3', number: 3, theme: 'Good and bad effects', studyDay: 23, words: [
       { word: 'mitigate', pos: 'v', arabic: 'يخفف', meaning: 'make less severe', opposite: 'aggravate' },
@@ -545,11 +560,11 @@ describe('plan and picture tools (Phase 10)', () => {
     expect((await callTool(token, 'get_mastery_step', { id: 'nope' })).text).toContain('no mastery step');
     expect((await callTool(token, 'update_mastery_step', { id: 'w2-body' })).isError).toBe(true);
   });
-  it('mastery: 31 tools; a new step counts attempts submitted before it existed; update with "changes"', async () => {
+  it('mastery: 32 tools (31 + add_to_folder); a new step counts attempts submitted before it existed; update with "changes"', async () => {
     const list = await rpc(token, 'tools/list');
     const names = ((list.body.result as { tools: Array<{ name: string }> }).tools).map(t => t.name);
     expect(names).toEqual(expect.arrayContaining(['upsert_mastery_step', 'list_mastery', 'get_mastery_step', 'update_mastery_step']));
-    expect(names).toHaveLength(31);
+    expect(names).toHaveLength(32);
 
     const t = await callTool(token, 'create_test', { test: { ...exampleTestForType('tfng'), title: 'R1 early', masteryStepId: 'r1-word-box' } });
     expect(t.data.warnings.join(' ')).toContain('no mastery step "r1-word-box"');

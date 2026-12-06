@@ -866,3 +866,37 @@ a.stat-link:hover { border-color: var(--primary); }
 .lesson-title-row { display: flex; align-items: flex-start; gap: 6px; }
 .lesson-title-row h1 { flex: 0 1 auto; min-width: 0; }
 .lesson-title-row .fav-btn { position: static; flex-shrink: 0; margin-top: 4px; }
+
+/* ---------- Lesson folders (Phase 16) ---------- */
+.fc-blue { --fc: #2563eb; } .fc-green { --fc: #16a34a; } .fc-amber { --fc: #d97706; } .fc-red { --fc: #dc2626; }
+.fc-purple { --fc: #7c3aed; } .fc-teal { --fc: #0d9488; } .fc-pink { --fc: #db2777; } .fc-slate { --fc: #64748b; }
+.folder-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; color: var(--text);
+  background: color-mix(in srgb, var(--fc) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--fc) 35%, var(--surface)); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.folder-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--fc); flex-shrink: 0; }
+.folder-bar { margin: 0 0 14px; }
+.folder-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.folder-tab { font: inherit; font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+.folder-tab .folder-chip { background: none; border: 0; padding: 0; font-size: 13.5px; }
+.folder-tab:hover { background: var(--surface-2); }
+.folder-tab.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); background: var(--surface-2); }
+.folder-tab[class*=" fc-"].on { border-color: var(--fc); box-shadow: inset 0 0 0 1px var(--fc); background: color-mix(in srgb, var(--fc) 14%, var(--surface)); }
+.folder-add { border-style: dashed; color: var(--primary); }
+.folder-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 13.5px; }
+.folder-btn { position: absolute; right: 6px; bottom: 6px; z-index: 1; width: 34px; height: 30px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 16px; opacity: .55; }
+.folder-btn:hover, .folder-btn:focus-visible { opacity: 1; background: var(--surface-2); }
+.lesson-item.has-folder { border-left: 5px solid var(--fc); }
+.lesson-item-folders { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.lesson-folder-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 4px; }
+.lesson-folder-row .lesson-item-folders { margin: 0; }
+.folder-link { text-decoration: none; }
+.folder-dialog-for { margin: 0 0 10px; }
+.folder-choices { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow-y: auto; margin-bottom: 12px; }
+.folder-choice { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.folder-choice:hover { background: var(--surface-2); }
+.folder-choice input { width: 18px; height: 18px; flex-shrink: 0; }
+.folder-new { display: flex; gap: 8px; }
+.folder-new .input { flex: 1; min-width: 0; }
+.color-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--line-strong); background: var(--fc); cursor: pointer; }
+.swatch.on { box-shadow: 0 0 0 2px var(--text); }
+.form-error { margin: 8px 0 0; color: var(--danger); background: var(--bad-soft); border-radius: 8px; padding: 8px 10px; font-size: 14px; }

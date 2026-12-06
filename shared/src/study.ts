@@ -58,13 +58,32 @@ export interface LessonSummary {
   date: string | null;
   /** starred by the owner (Phase 15) */
   favorite: boolean;
+  /** ids of the owner's folders this page is in (Phase 16) */
+  folders: string[];
 }
+/* ---------------------------------------------------------------- lesson folders (Phase 16) */
+
+/** a lesson can be in several folders; deleting a folder never deletes its lessons */
+export const FOLDER_COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'teal', 'pink', 'slate'] as const;
+export type FolderColor = (typeof FOLDER_COLORS)[number];
+export const FOLDER_NAME_MAX = 40;
+const FolderName = z.string().trim().min(1, { error: 'Give the folder a name.' }).max(FOLDER_NAME_MAX, { error: `Use at most ${FOLDER_NAME_MAX} characters.` });
+const FolderColorField = z.enum(FOLDER_COLORS, { error: `must be one of: ${FOLDER_COLORS.join(', ')}` });
+/** POST /api/lesson-folders */
+export const FolderInput = z.strictObject({ name: FolderName, color: FolderColorField.optional() });
+/** PATCH /api/lesson-folders/:id */
+export const FolderPatch = z.strictObject({ name: FolderName.optional(), color: FolderColorField.optional() });
+/** PUT /api/lessons/:id/folders — the full list of folders the page is in */
+export const LessonFoldersBody = z.strictObject({ folderIds: z.array(z.uuid()).max(100) });
+export interface LessonFolder { id: string; name: string; color: FolderColor; count: number; createdAt: string }
+
 /** PUT /api/lessons/:id/favorite */
 export const LessonFavoriteBody = z.strictObject({ favorite: z.boolean() });
 export interface LessonView {
   lesson: Lesson;
   updatedAt: string;
   favorite: boolean;
+  folders: string[];
   tests: Array<{ id: string; title: string; skill: string; status: string }>;
   vocabularySets: Array<{ id: string; theme: string; number: number | null }>;
 }
