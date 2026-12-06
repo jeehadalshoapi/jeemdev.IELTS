@@ -1,6 +1,6 @@
 import type { AnswerKey, Feedback, Lesson, MasteryAttempt, MasteryStatus, MistakeCategory, PassRule, PlanBlock, TestContent, VocabWordRow } from '@ielts/shared';
 import { sql } from 'drizzle-orm';
-import { boolean, date, index, integer, jsonb, pgEnum, pgTable, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 export const testSkill = pgEnum('test_skill', ['reading', 'listening', 'writing', 'speaking', 'vocabulary', 'mixed']);
 export const testKind = pgEnum('test_kind', ['homework', 'practice', 'full_mock']);
@@ -165,9 +165,29 @@ export const lessons = pgTable('lessons', {
   skill: text('skill'),
   kind: text('kind').$type<'lesson' | 'reference'>().notNull().default('lesson'),
   document: jsonb('document').$type<Lesson>().notNull(),
+  /** starred by the owner on the Lessons page (Phase 15); not part of the document, so Claude's rewrites keep it */
+  favorite: boolean('favorite').notNull().default(false),
+  favoritedAt: timestamp('favorited_at', { withTimezone: true }),
   ...timestamps
 }, t => [
   index('lessons_day_idx').on(t.day)
+]);
+
+/* ---------- the owner's lesson folders (Phase 16): a lesson can be in several ---------- */
+export const lessonFolders = pgTable('lesson_folders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  color: text('color').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+});
+
+export const lessonFolderItems = pgTable('lesson_folder_items', {
+  folderId: uuid('folder_id').notNull().references(() => lessonFolders.id, { onDelete: 'cascade' }),
+  lessonId: text('lesson_id').notNull().references(() => lessons.id, { onDelete: 'cascade' }),
+  addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow()
+}, t => [
+  primaryKey({ columns: [t.folderId, t.lessonId] }),
+  index('lesson_folder_items_lesson_idx').on(t.lessonId)
 ]);
 
 export const vocabSets = pgTable('vocab_sets', {

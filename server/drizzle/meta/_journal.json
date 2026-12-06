@@ -71,6 +71,20 @@
       "when": 1795341370213,
       "tag": "0009_account",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796556478470,
+      "tag": "0010_lesson_favorite",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796557496761,
+      "tag": "0011_lesson_folders",
+      "breakpoints": true
     }
   ]
 }

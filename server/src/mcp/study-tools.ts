@@ -2,7 +2,7 @@
  * Connector tools for lessons, the vocabulary bank and the mistakes log (Phase 8, ielts-site-spec.md items 1–3).
  * Objects are taken as plain JSON and checked with the shared zod schemas, so a refusal lists every problem with its path.
  */
-import { LESSON_KINDS, LESSON_SKILLS, MISTAKE_CATEGORIES, MistakeInput, WORD_STATUSES } from '@ielts/shared';
+import { FOLDER_COLORS, LESSON_KINDS, LESSON_SKILLS, MISTAKE_CATEGORIES, MistakeInput, WORD_STATUSES } from '@ielts/shared';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Db } from '../db/client';
@@ -10,6 +10,7 @@ import {
   addMistakes, getLesson, getVocabSet, listLessons, listMistakes, listVocabSets, recordVocabResult, saveLesson, updateLesson,
   updateMistake, updateWord, upsertVocabSet
 } from '../study/store';
+import { fileLessons, folderNames, listFolders } from '../study/folders';
 import { fail, logged, ok } from './common';
 
 const Obj = (what: string) => z.record(z.string(), z.unknown(), { error: `must be the ${what} as a JSON object` });
@@ -59,19 +60,52 @@ export function registerStudyTools(server: McpServer, db: Db, origin: string): v
   }, logged('get_lesson', async (a: z.infer<typeof LessonIdArgs>) => {
     const v = await getLesson(db, a.id);
     if (!v) return fail(`There is no lesson with id "${a.id}". Use list_lessons.`);
-    return ok({ ...v, url: lessonUrl(a.id) });
+    const names = await folderNames(db);
+    return ok({ ...v, folders: v.folders.map(f => names.get(f) ?? f), url: lessonUrl(a.id) });
   }));
 
   const ListLessonsArgs = z.object({
     week: z.string().optional(), day: z.number().int().optional(),
-    skill: z.enum(LESSON_SKILLS).optional(), kind: z.enum(LESSON_KINDS).optional()
+    skill: z.enum(LESSON_SKILLS).optional(), kind: z.enum(LESSON_KINDS).optional(),
+    favorite: z.boolean().optional().describe('true = only the pages the student starred on the Lessons page'),
+    folder: z.string().min(1).max(80).optional().describe('only the pages in this folder of the student (name, any letter case)')
   });
   server.registerTool('list_lessons', {
     title: 'List lessons',
-    description: 'Lessons and reference pages (id, title, day, week, skill, kind, summary), ordered by day.',
+    description: 'Lessons and reference pages (id, title, day, week, skill, kind, summary, date = the plan date of its day, favorite = starred by the student, folders = the names of the folders of the student it is in), ordered by day, plus the list of folders.',
     inputSchema: ListLessonsArgs,
     annotations: RO
-  }, logged('list_lessons', async (a: z.infer<typeof ListLessonsArgs>) => ok({ lessons: await listLessons(db, a) })));
+  }, logged('list_lessons', async ({ folder, ...a }: z.infer<typeof ListLessonsArgs>) => {
+    const folders = await listFolders(db);
+    let folderId: string | undefined;
+    if (folder !== undefined) {
+      folderId = folders.find(f => f.name.toLowerCase() === folder.trim().toLowerCase())?.id;
+      if (!folderId) return fail(`There is no folder called "${folder}". Folders: ${folders.map(f => f.name).join(', ') || 'none yet'}.`);
+    }
+    const names = new Map(folders.map(f => [f.id, f.name]));
+    const lessons = (await listLessons(db, { ...a, ...(folderId ? { folderId } : {}) })).map(l => ({ ...l, folders: l.folders.map(f => names.get(f) ?? f) }));
+    return ok({ lessons, folders: folders.map(f => ({ name: f.name, color: f.color, lessons: f.count })) });
+  }));
+
+  const AddToFolderArgs = z.object({
+    folder: z.string().trim().min(1).max(40).describe('the folder name; created when the student has no folder with that name (any letter case)'),
+    lessonIds: z.array(SlugArg('a lesson id')).min(1).max(200).describe('lesson / reference page ids from list_lessons'),
+    remove: z.boolean().optional().describe('true = take these pages out of the folder instead (the pages themselves stay)'),
+    color: z.enum(FOLDER_COLORS).optional().describe('the folder colour on the Lessons page')
+  });
+  server.registerTool('add_to_folder', {
+    title: 'Put lessons in a folder',
+    description: 'Files lessons and reference pages into one of the folders of the student on the Lessons page (a page can be in several folders). Creates the folder if it does not exist. Use the folder names the student already has (list_lessons); only make a new folder when the student asks for it. With remove: true, takes pages out of the folder.',
+    inputSchema: AddToFolderArgs,
+    annotations: WRITE
+  }, logged('add_to_folder', async (a: z.infer<typeof AddToFolderArgs>) => {
+    const r = await fileLessons(db, { folder: a.folder, lessonIds: a.lessonIds, ...(a.remove ? { remove: true } : {}), ...(a.color ? { color: a.color } : {}) });
+    return ok({
+      folder: { name: r.folder.name, color: r.folder.color, lessons: r.folder.count }, created: r.created,
+      [a.remove ? 'removed' : 'added']: r.changed,
+      ...(r.unknownLessons.length ? { warning: `No lesson with these ids: ${r.unknownLessons.join(', ')}. Use list_lessons.` } : {})
+    });
+  }));
 
   /* ---------- vocabulary ---------- */
   const UpsertSetArgs = z.object({ set: Obj('vocabulary set').describe(SET_FORMAT) });
