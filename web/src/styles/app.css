@@ -836,3 +836,18 @@ a.stat-link:hover { border-color: var(--primary); }
 .settings-msg.ok { background: var(--ok-soft); color: var(--ok); }
 .settings-msg.bad { background: var(--bad-soft); color: var(--danger); }
 .header-actions .btn.active { background: var(--surface-2); border-color: var(--line); }
+
+/* ---------- Lessons filters (Phase 14) ---------- */
+.lesson-filters { margin-bottom: 10px; }
+.day-input { width: 64px; padding: 6px 8px; text-align: center; }
+.day-range { display: flex; align-items: center; gap: 6px; }
+.filters-toggle { display: none; }
+@media (max-width: 560px) {
+  .filters-toggle { display: inline-flex; }
+  .lesson-search { flex: 1; min-width: 0; }
+  .lesson-filters:not(.open) { display: none; }
+}
+.lesson-count { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; font-size: 13.5px; min-height: 30px; }
+.lesson-item-date { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.pill-new { font-size: 11.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); }
+.pill-new.updated { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }

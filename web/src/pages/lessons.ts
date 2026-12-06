@@ -1,5 +1,6 @@
-/* Lessons (Phase 8, ielts-site-spec.md item 1): reference pages first, then lessons grouped by week and day, with search. */
-import type { LessonSection, LessonSummary, LessonView } from '@ielts/shared';
+/* Lessons (Phase 8, ielts-site-spec.md item 1): reference pages first, then lessons grouped by week and day.
+ * Phase 14: search + filters (show, skill, when, study week, day range, sort), kept in the address. */
+import { LESSON_SKILLS, type LessonSection, type LessonSummary, type LessonView } from '@ielts/shared';
 import { api } from '../lib/api';
 import { el } from '../lib/dom';
 import { fmtDate } from '../lib/format';
@@ -8,6 +9,48 @@ import { appHeader, SKILL_ICON } from './common';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const skillTag = (s: string | null) => (s ? el('span', { class: `badge badge-${s}` }, `${(SKILL_ICON as Record<string, string>)[s] ?? ''} ${cap(s)}`.trim()) : null);
+
+/* ---------- the list: filters live in the address (#/lessons?show=lesson&skill=reading&when=7&sort=old) ---------- */
+
+type Show = 'all' | 'lesson' | 'reference';
+type Sort = 'new' | 'old' | 'az';
+interface LessonFilter { show: Show; skill: string | null; week: string | null; when: number; from: number | null; to: number | null; sort: Sort }
+
+const WHEN: Array<[number, string]> = [[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']];
+const SORTS: Array<[Sort, string]> = [['new', 'Newest first'], ['old', 'Oldest first'], ['az', 'A–Z']];
+const DAY_MS = 86400_000;
+
+const localIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** the date that counts for "when": the plan date of a lesson's day, else the day it was added; a reference page: its last update */
+const whenOf = (l: LessonSummary) => (l.kind === 'reference' ? localIso(new Date(l.updatedAt)) : l.date ?? localIso(new Date(l.createdAt)));
+const shortDate = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const ageDays = (iso: string) => (Date.now() - new Date(iso).getTime()) / DAY_MS;
+
+function readLessonFilter(): LessonFilter {
+  const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const num = (k: string) => { const v = q.get(k); return v && /^\d{1,3}$/.test(v) ? Number(v) : null; };
+  const show = q.get('show'), sort = q.get('sort'), when = Number(q.get('when'));
+  return {
+    show: show === 'lesson' || show === 'reference' ? show : 'all',
+    skill: q.get('skill'), week: q.get('week'),
+    when: WHEN.some(([d]) => d === when) ? when : 0,
+    from: num('from'), to: num('to'),
+    sort: sort === 'old' || sort === 'az' ? sort : 'new'
+  };
+}
+
+function writeLessonFilter(f: LessonFilter): void {
+  const q = new URLSearchParams();
+  if (f.show !== 'all') q.set('show', f.show);
+  if (f.skill) q.set('skill', f.skill);
+  if (f.week) q.set('week', f.week);
+  if (f.when) q.set('when', String(f.when));
+  if (f.from !== null) q.set('from', String(f.from));
+  if (f.to !== null) q.set('to', String(f.to));
+  if (f.sort !== 'new') q.set('sort', f.sort);
+  const s = q.toString();
+  history.replaceState(null, '', `#/lessons${s ? `?${s}` : ''}`);
+}
 
 export async function mountLessons(root: HTMLElement): Promise<void> {
   const list = await api<LessonSummary[]>('/lessons');
@@ -18,33 +61,115 @@ export async function mountLessons(root: HTMLElement): Promise<void> {
       el('p', null, 'Ask Claude in claude.ai to put a lesson or a reference page on your site (for example the Day 23 lesson, or the Task 2 method).')));
     return;
   }
+  const f = readLessonFilter();
+  const skills = LESSON_SKILLS.filter(s => list.some(l => l.skill === s));
+  const weeks = [...new Set(list.filter(l => l.kind === 'lesson' && l.week).map(l => l.week!))]
+    .sort((a, b) => Math.min(...list.filter(l => l.week === a && l.day !== null).map(l => l.day!)) - Math.min(...list.filter(l => l.week === b && l.day !== null).map(l => l.day!)));
+  if (f.skill && !skills.includes(f.skill as (typeof LESSON_SKILLS)[number])) f.skill = null;
+  if (f.week && !weeks.includes(f.week)) f.week = null;
+
   const search = el('input', { class: 'input lesson-search', type: 'search', placeholder: 'Search lessons…', 'aria-label': 'Search lessons' });
+  const dayInput = (v: number | null, label: string) => el('input', { class: 'input day-input', type: 'text', inputmode: 'numeric', maxlength: '3', placeholder: label === 'From day' ? 'from' : 'to', 'aria-label': label, value: v === null ? '' : String(v) });
+  const fromIn = dayInput(f.from, 'From day'), toIn = dayInput(f.to, 'To day');
+  const filters = el('div', { class: 'filter-row lesson-filters', id: 'lesson-filters' });
+  // on a phone the filters fold away behind this button (CSS shows it below 560px)
+  const toggle = el('button', { type: 'button', class: 'btn btn-sm filters-toggle', 'aria-expanded': 'false', 'aria-controls': 'lesson-filters', onclick: () => {
+    const open = filters.classList.toggle('open');
+    toggle.setAttribute('aria-expanded', String(open));
+  } });
+  const status = el('p', { class: 'lesson-count muted', role: 'status' });
   const body = el('div');
-  page.append(el('div', { class: 'toolbar' }, search), body);
+  page.append(el('div', { class: 'toolbar' }, search, toggle), filters, status, body);
 
-  const item = (l: LessonSummary) => el('a', { class: 'lesson-item', href: `#/lesson/${encodeURIComponent(l.id)}` },
-    el('div', { class: 'lesson-item-top' }, l.day !== null ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null, el('b', null, l.title), skillTag(l.skill)),
-    l.summary ? el('div', { class: 'muted lesson-item-sum' }, l.summary) : null);
+  const counts = (show: Show) => list.filter(l => show === 'all' || l.kind === show).length;
+  const seg = <T>(label: string, items: Array<[T, string]>, cur: T, set: (v: T) => void) => el('div', { class: 'filter' },
+    el('span', { class: 'filter-label' }, label),
+    el('div', { class: 'seg', role: 'group', 'aria-label': label }, items.map(([v, text]) => el('button', {
+      type: 'button', class: `seg-btn${cur === v ? ' on' : ''}`, 'aria-pressed': String(cur === v), onclick: () => { set(v); changed(); }
+    }, text))));
 
-  const draw = () => {
-    const q = search.value.trim().toLowerCase();
-    const shown = list.filter(l => !q || `${l.title} ${l.summary ?? ''} ${l.week ?? ''} ${l.skill ?? ''} day ${l.day ?? ''}`.toLowerCase().includes(q));
-    const refs = shown.filter(l => l.kind === 'reference');
-    const lessons = shown.filter(l => l.kind === 'lesson');
-    const weeks = new Map<string, LessonSummary[]>();
-    for (const l of lessons) { const w = l.week ? `${cap(l.week)} week` : 'Other lessons'; weeks.set(w, [...(weeks.get(w) ?? []), l]); }
-    body.replaceChildren(el('div', null,
-      refs.length ? el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, '📌 Reference'), el('div', { class: 'lesson-grid' }, refs.map(item))) : null,
-      ...[...weeks.entries()].map(([w, ls]) => {
-        // newest day first inside a week
-        const days = new Map<string, LessonSummary[]>();
-        for (const l of [...ls].sort((a, b) => (b.day ?? -1) - (a.day ?? -1))) { const d = l.day !== null ? `Day ${l.day}` : 'No day'; days.set(d, [...(days.get(d) ?? []), l]); }
-        return el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, w),
-          [...days.entries()].map(([d, dl]) => el('div', { class: 'lesson-day' }, el('h3', { class: 'lesson-day-title' }, d), el('div', { class: 'lesson-grid' }, dl.map(item)))));
-      }),
-      shown.length ? null : el('p', { class: 'muted' }, 'Nothing matches your search.')));
+  function drawFilters() {
+    filters.replaceChildren(
+      seg<Show>('Show', [['all', `All (${counts('all')})`], ['lesson', `Lessons (${counts('lesson')})`], ['reference', `Reference (${counts('reference')})`]], f.show, v => { f.show = v; }),
+      seg<string | null>('Skill', [[null, 'All'], ...skills.map(s => [s, cap(s)] as [string, string])], f.skill, v => { f.skill = v; }),
+      seg<number>('When', WHEN, f.when, v => { f.when = v; }),
+      f.show !== 'reference' && weeks.length > 1 ? seg<string | null>('Study week', [[null, 'All'], ...weeks.map(w => [w, cap(w)] as [string, string])], f.week, v => { f.week = v; }) : '',
+      f.show !== 'reference' ? el('div', { class: 'filter' }, el('span', { class: 'filter-label' }, 'Days'), el('div', { class: 'day-range' }, fromIn, el('span', { class: 'muted' }, '–'), toIn)) : '',
+      seg<Sort>('Sort', SORTS, f.sort, v => { f.sort = v; }));
+  }
+
+  const item = (l: LessonSummary) => {
+    const fresh = ageDays(l.createdAt) <= 3 ? el('span', { class: 'pill-new' }, 'New')
+      : ageDays(l.updatedAt) <= 3 ? el('span', { class: 'pill-new updated' }, 'Updated') : null;
+    const when = l.kind === 'reference' ? `Updated ${shortDate(localIso(new Date(l.updatedAt)))}` : l.date ? shortDate(l.date) : null;
+    return el('a', { class: 'lesson-item', href: `#/lesson/${encodeURIComponent(l.id)}`, 'data-lesson-id': l.id },
+      el('div', { class: 'lesson-item-top' }, l.day !== null ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null, el('b', null, l.title), skillTag(l.skill), fresh),
+      l.summary ? el('div', { class: 'muted lesson-item-sum' }, l.summary) : null,
+      when ? el('div', { class: 'lesson-item-date' }, when) : null);
   };
+
+  function matches(l: LessonSummary): boolean {
+    const q = search.value.trim().toLowerCase();
+    if (q && !`${l.title} ${l.summary ?? ''} ${l.week ?? ''} ${l.skill ?? ''} day ${l.day ?? ''}`.toLowerCase().includes(q)) return false;
+    if (f.show !== 'all' && l.kind !== f.show) return false;
+    if (f.skill && l.skill !== f.skill) return false;
+    if (f.when) {
+      const since = localIso(new Date(Date.now() - (f.when - 1) * DAY_MS));
+      if (whenOf(l) < since) return false;
+    }
+    // a study week and a day range pick lessons; reference pages have neither
+    if ((f.week || f.from !== null || f.to !== null) && l.kind === 'reference') return false;
+    if (f.week && l.week !== f.week) return false;
+    if (f.from !== null && (l.day === null || l.day < f.from)) return false;
+    if (f.to !== null && (l.day === null || l.day > f.to)) return false;
+    return true;
+  }
+
+  function draw() {
+    const shown = list.filter(matches);
+    const dir = f.sort === 'old' ? 1 : -1;
+    const byWhen = (a: LessonSummary, b: LessonSummary) => dir * (whenOf(a).localeCompare(whenOf(b)) || ((a.day ?? 0) - (b.day ?? 0)) || a.title.localeCompare(b.title));
+    const byTitle = (a: LessonSummary, b: LessonSummary) => a.title.localeCompare(b.title, 'en', { numeric: true });
+    const refs = shown.filter(l => l.kind === 'reference').sort(f.sort === 'az' ? byTitle : byWhen);
+    const lessons = shown.filter(l => l.kind === 'lesson');
+    const active = f.show !== 'all' || f.skill || f.week || f.when || f.from !== null || f.to !== null || search.value.trim();
+    const n = [f.show !== 'all', f.skill, f.week, f.when, f.from !== null || f.to !== null, f.sort !== 'new'].filter(Boolean).length;
+    toggle.textContent = n ? `⚙ Filters (${n})` : '⚙ Filters';
+    status.replaceChildren(active ? `Showing ${shown.length} of ${list.length}` : `${list.length} pages`,
+      active ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => {
+        Object.assign(f, { show: 'all', skill: null, week: null, when: 0, from: null, to: null });
+        search.value = ''; fromIn.value = ''; toIn.value = '';
+        changed();
+      } }, '✕ Clear filters') : '');
+
+    const sections: HTMLElement[] = [];
+    if (refs.length) sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, '📌 Reference'), el('div', { class: 'lesson-grid' }, refs.map(item))));
+    if (f.sort === 'az') {
+      if (lessons.length) sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, 'Lessons'), el('div', { class: 'lesson-grid' }, [...lessons].sort(byTitle).map(item))));
+    } else {
+      // weeks in time order (newest or oldest first), days inside them the same way
+      const weeksOf = new Map<string, LessonSummary[]>();
+      for (const l of [...lessons].sort(byWhen)) { const w = l.week ? `${cap(l.week)} week` : 'Other lessons'; weeksOf.set(w, [...(weeksOf.get(w) ?? []), l]); }
+      for (const [w, ls] of weeksOf) {
+        const days = new Map<string, LessonSummary[]>();
+        for (const l of ls) { const d = l.day !== null ? `Day ${l.day}${l.date ? ` · ${shortDate(l.date)}` : ''}` : 'No day'; days.set(d, [...(days.get(d) ?? []), l]); }
+        sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, w),
+          [...days.entries()].map(([d, dl]) => el('div', { class: 'lesson-day' }, el('h3', { class: 'lesson-day-title' }, d), el('div', { class: 'lesson-grid' }, dl.map(item))))));
+      }
+    }
+    body.replaceChildren(...(sections.length ? sections : [el('div', { class: 'empty' }, el('h3', null, 'Nothing matches'), el('p', null, 'Try another filter, or clear them.'))]));
+  }
+
+  function changed() { writeLessonFilter(f); drawFilters(); draw(); }
+  const readDays = () => {
+    const n = (i: HTMLInputElement) => { const v = i.value.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660)).replace(/\D/g, ''); return v ? Number(v) : null; };
+    f.from = n(fromIn); f.to = n(toIn);
+    writeLessonFilter(f); draw();
+  };
+  fromIn.addEventListener('input', readDays);
+  toIn.addEventListener('input', readDays);
   search.addEventListener('input', draw);
+  drawFilters();
   draw();
 }
 

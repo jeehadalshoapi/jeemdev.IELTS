@@ -52,6 +52,10 @@ export type LessonSection = z.output<typeof LessonSection>;
 export interface LessonSummary {
   id: string; title: string; day: number | null; week: string | null; skill: string | null; kind: 'lesson' | 'reference';
   summary: string | null; updatedAt: string;
+  /** when the page was added */
+  createdAt: string;
+  /** the plan date of its day (YYYY-MM-DD), when the plan has that day */
+  date: string | null;
 }
 export interface LessonView {
   lesson: Lesson;
