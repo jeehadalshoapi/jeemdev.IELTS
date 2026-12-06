@@ -188,6 +188,20 @@ await setPlan(d.db, { days: [
     { id: 'd26b3', title: 'W1 introduction drill', minutes: 15, section: 'mastery' }] }
 ] });
 
+// Phase 14: older lessons with plan dates, for the Lessons filters (time, skill, study week, day range, sort)
+const l14 = (id: string, day: number | null, week: string, skill: string, title: string, kind = 'lesson') =>
+  saveLesson(d.db, { id, ...(day !== null ? { day } : {}), week, skill, kind, title, summary: `${title} (e2e).`, sections: [{ markdown: 'Text.' }] }, 'create');
+await l14('day3-tfng', 3, 'foundation', 'reading', 'Reading: skim, scan and T/F/NG');
+await l14('day9-speaking-part1', 9, 'foundation', 'speaking', 'Speaking Part 1 (A-R-E)');
+await l14('day16-reading-baseline', 16, 'reading', 'reading', 'Reading baseline: full test');
+await l14('ref-speaking', null, 'speaking', 'speaking', 'Speaking: Part 1 answers and the Part 2 talk', 'reference');
+await setPlan(d.db, { days: [
+  { day: 3, date: iso(-40), title: 'Skim, scan, T/F/NG', skill: 'reading', blocks: [{ id: 'd3b1', title: 'Lesson 3', status: 'done', lessonId: 'day3-tfng' }] },
+  { day: 9, date: iso(-34), title: 'Speaking Part 1', skill: 'speaking', blocks: [{ id: 'd9b1', title: 'Lesson', status: 'done', lessonId: 'day9-speaking-part1' }] },
+  { day: 16, date: iso(-20), title: 'Reading baseline', skill: 'reading', blocks: [{ id: 'd16b1', title: 'Full test', status: 'done', lessonId: 'day16-reading-baseline' }] },
+  { day: 23, date: iso(-2), title: 'Band 6, 7 and 8', skill: 'writing', blocks: [{ id: 'd23b1', title: 'Lesson', status: 'done', lessonId: 'day23-band-6-7-8' }] }
+] });
+
 // Phase 12: mastery ladders (W with one pass so far, S spelling with a dictation test), an attempt to discard
 await upsertSteps(d.db, [
   { id: 'w1-introduction', ladder: 'W', ladderTitle: 'Writing, one part at a time', order: 1, title: 'W1 Introduction', task: '5-min plan + 2-sentence introduction', lessonId: 'day23-band-6-7-8', passRule: { minBand: 7, inARow: 2 } },

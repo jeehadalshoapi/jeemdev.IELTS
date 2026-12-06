@@ -10,14 +10,15 @@ import {
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Db } from '../db/client';
-import { lessons, mistakes, tests, vocabResults, vocabSets } from '../db/schema';
+import { lessons, mistakes, planDays, tests, vocabResults, vocabSets } from '../db/schema';
 import { HttpError } from '../http/errors';
 
 /* ---------------------------------------------------------------- lessons */
 
-const lessonSummary = (r: typeof lessons.$inferSelect): LessonSummary => ({
+const lessonSummary = (r: typeof lessons.$inferSelect, dates: Map<number, string> = new Map()): LessonSummary => ({
   id: r.id, title: r.title, day: r.day, week: r.week, skill: r.skill, kind: r.kind,
-  summary: r.document.summary ?? null, updatedAt: r.updatedAt.toISOString()
+  summary: r.document.summary ?? null, updatedAt: r.updatedAt.toISOString(), createdAt: r.createdAt.toISOString(),
+  date: r.day !== null ? dates.get(r.day) ?? null : null
 });
 
 function lessonColumns(l: Lesson) {
@@ -46,8 +47,10 @@ export async function updateLesson(db: Db, id: string, changes: Record<string, u
 
 export async function listLessons(db: Db, f: { week?: string; day?: number; skill?: string; kind?: string } = {}): Promise<LessonSummary[]> {
   const rows = await db.select().from(lessons).orderBy(asc(lessons.day), asc(lessons.title));
+  // the study date of each day comes from the plan (Phase 14: the Lessons page filters by it)
+  const dates = new Map((await db.select({ day: planDays.day, date: planDays.date }).from(planDays)).map(d => [d.day, d.date] as const));
   return rows.filter(r => (f.week === undefined || r.week?.toLowerCase() === f.week.toLowerCase()) && (f.day === undefined || r.day === f.day)
-    && (f.skill === undefined || r.skill === f.skill) && (f.kind === undefined || r.kind === f.kind)).map(lessonSummary);
+    && (f.skill === undefined || r.skill === f.skill) && (f.kind === undefined || r.kind === f.kind)).map(r => lessonSummary(r, dates));
 }
 
 export async function getLesson(db: Db, id: string): Promise<LessonView | null> {
