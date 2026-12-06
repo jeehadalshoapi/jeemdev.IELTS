@@ -56,10 +56,15 @@ export interface LessonSummary {
   createdAt: string;
   /** the plan date of its day (YYYY-MM-DD), when the plan has that day */
   date: string | null;
+  /** starred by the owner (Phase 15) */
+  favorite: boolean;
 }
+/** PUT /api/lessons/:id/favorite */
+export const LessonFavoriteBody = z.strictObject({ favorite: z.boolean() });
 export interface LessonView {
   lesson: Lesson;
   updatedAt: string;
+  favorite: boolean;
   tests: Array<{ id: string; title: string; skill: string; status: string }>;
   vocabularySets: Array<{ id: string; theme: string; number: number | null }>;
 }

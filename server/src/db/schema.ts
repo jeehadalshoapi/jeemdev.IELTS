@@ -165,6 +165,9 @@ export const lessons = pgTable('lessons', {
   skill: text('skill'),
   kind: text('kind').$type<'lesson' | 'reference'>().notNull().default('lesson'),
   document: jsonb('document').$type<Lesson>().notNull(),
+  /** starred by the owner on the Lessons page (Phase 15); not part of the document, so Claude's rewrites keep it */
+  favorite: boolean('favorite').notNull().default(false),
+  favoritedAt: timestamp('favorited_at', { withTimezone: true }),
   ...timestamps
 }, t => [
   index('lessons_day_idx').on(t.day)

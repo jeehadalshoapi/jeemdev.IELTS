@@ -1,7 +1,10 @@
 /* Lessons (Phase 8, ielts-site-spec.md item 1): reference pages first, then lessons grouped by week and day.
- * Phase 14: search + filters (show, skill, when, study week, day range, sort), kept in the address. */
+ * Phase 14: search + filters (show, skill, when, study week, day range, sort), kept in the address.
+ * Phase 15: ★ favourites (stored on the server, so every device sees them): a star on each card and on the lesson page,
+ * a Favourites filter, and a ★ Favourites section at the top while no filter is on. */
 import { LESSON_SKILLS, type LessonSection, type LessonSummary, type LessonView } from '@ielts/shared';
 import { api } from '../lib/api';
+import { toast } from '../lib/ui';
 import { el } from '../lib/dom';
 import { fmtDate } from '../lib/format';
 import { inlineMd, mdRich } from '../lib/markup';
@@ -14,7 +17,7 @@ const skillTag = (s: string | null) => (s ? el('span', { class: `badge badge-${s
 
 type Show = 'all' | 'lesson' | 'reference';
 type Sort = 'new' | 'old' | 'az';
-interface LessonFilter { show: Show; skill: string | null; week: string | null; when: number; from: number | null; to: number | null; sort: Sort }
+interface LessonFilter { show: Show; fav: boolean; skill: string | null; week: string | null; when: number; from: number | null; to: number | null; sort: Sort }
 
 const WHEN: Array<[number, string]> = [[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']];
 const SORTS: Array<[Sort, string]> = [['new', 'Newest first'], ['old', 'Oldest first'], ['az', 'A–Z']];
@@ -32,6 +35,7 @@ function readLessonFilter(): LessonFilter {
   const show = q.get('show'), sort = q.get('sort'), when = Number(q.get('when'));
   return {
     show: show === 'lesson' || show === 'reference' ? show : 'all',
+    fav: q.get('fav') === '1',
     skill: q.get('skill'), week: q.get('week'),
     when: WHEN.some(([d]) => d === when) ? when : 0,
     from: num('from'), to: num('to'),
@@ -42,6 +46,7 @@ function readLessonFilter(): LessonFilter {
 function writeLessonFilter(f: LessonFilter): void {
   const q = new URLSearchParams();
   if (f.show !== 'all') q.set('show', f.show);
+  if (f.fav) q.set('fav', '1');
   if (f.skill) q.set('skill', f.skill);
   if (f.week) q.set('week', f.week);
   if (f.when) q.set('when', String(f.when));
@@ -50,6 +55,30 @@ function writeLessonFilter(f: LessonFilter): void {
   if (f.sort !== 'new') q.set('sort', f.sort);
   const s = q.toString();
   history.replaceState(null, '', `#/lessons${s ? `?${s}` : ''}`);
+}
+
+/** ☆ / ★: saves at once (the star changes first, and goes back if the server refuses) */
+function favButton(id: string, on: boolean, changed: (on: boolean) => void): HTMLButtonElement {
+  const label = (v: boolean) => (v ? 'Remove from favourites' : 'Add to favourites');
+  const b = el('button', { type: 'button', class: `fav-btn${on ? ' on' : ''}`, 'aria-pressed': String(on), 'aria-label': label(on), title: label(on) }, on ? '★' : '☆');
+  b.addEventListener('click', async e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const next = b.getAttribute('aria-pressed') !== 'true';
+    const show = (v: boolean) => { b.textContent = v ? '★' : '☆'; b.classList.toggle('on', v); b.setAttribute('aria-pressed', String(v)); b.setAttribute('aria-label', label(v)); b.title = label(v); };
+    show(next);
+    b.disabled = true;
+    try {
+      await api(`/lessons/${encodeURIComponent(id)}/favorite`, { method: 'PUT', body: { favorite: next } });
+      changed(next);
+    } catch {
+      show(!next);
+      toast('Could not save the star. Check your connection.', 'err');
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
 }
 
 export async function mountLessons(root: HTMLElement): Promise<void> {
@@ -91,6 +120,7 @@ export async function mountLessons(root: HTMLElement): Promise<void> {
   function drawFilters() {
     filters.replaceChildren(
       seg<Show>('Show', [['all', `All (${counts('all')})`], ['lesson', `Lessons (${counts('lesson')})`], ['reference', `Reference (${counts('reference')})`]], f.show, v => { f.show = v; }),
+      seg<boolean>('Favourites', [[false, 'All'], [true, `★ Favourites (${list.filter(l => l.favorite).length})`]], f.fav, v => { f.fav = v; }),
       seg<string | null>('Skill', [[null, 'All'], ...skills.map(s => [s, cap(s)] as [string, string])], f.skill, v => { f.skill = v; }),
       seg<number>('When', WHEN, f.when, v => { f.when = v; }),
       f.show !== 'reference' && weeks.length > 1 ? seg<string | null>('Study week', [[null, 'All'], ...weeks.map(w => [w, cap(w)] as [string, string])], f.week, v => { f.week = v; }) : '',
@@ -102,8 +132,11 @@ export async function mountLessons(root: HTMLElement): Promise<void> {
     const fresh = ageDays(l.createdAt) <= 3 ? el('span', { class: 'pill-new' }, 'New')
       : ageDays(l.updatedAt) <= 3 ? el('span', { class: 'pill-new updated' }, 'Updated') : null;
     const when = l.kind === 'reference' ? `Updated ${shortDate(localIso(new Date(l.updatedAt)))}` : l.date ? shortDate(l.date) : null;
-    return el('a', { class: 'lesson-item', href: `#/lesson/${encodeURIComponent(l.id)}`, 'data-lesson-id': l.id },
-      el('div', { class: 'lesson-item-top' }, l.day !== null ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null, el('b', null, l.title), skillTag(l.skill), fresh),
+    // the title link covers the whole card (CSS), so the star can be a real button on top of it
+    return el('div', { class: `lesson-item${l.favorite ? ' is-fav' : ''}`, 'data-lesson-id': l.id },
+      favButton(l.id, l.favorite, on => { l.favorite = on; drawFilters(); draw(); }),
+      el('div', { class: 'lesson-item-top' }, l.day !== null ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null,
+        el('a', { class: 'lesson-link', href: `#/lesson/${encodeURIComponent(l.id)}` }, el('b', null, l.title)), skillTag(l.skill), fresh),
       l.summary ? el('div', { class: 'muted lesson-item-sum' }, l.summary) : null,
       when ? el('div', { class: 'lesson-item-date' }, when) : null);
   };
@@ -112,6 +145,7 @@ export async function mountLessons(root: HTMLElement): Promise<void> {
     const q = search.value.trim().toLowerCase();
     if (q && !`${l.title} ${l.summary ?? ''} ${l.week ?? ''} ${l.skill ?? ''} day ${l.day ?? ''}`.toLowerCase().includes(q)) return false;
     if (f.show !== 'all' && l.kind !== f.show) return false;
+    if (f.fav && !l.favorite) return false;
     if (f.skill && l.skill !== f.skill) return false;
     if (f.when) {
       const since = localIso(new Date(Date.now() - (f.when - 1) * DAY_MS));
@@ -132,17 +166,20 @@ export async function mountLessons(root: HTMLElement): Promise<void> {
     const byTitle = (a: LessonSummary, b: LessonSummary) => a.title.localeCompare(b.title, 'en', { numeric: true });
     const refs = shown.filter(l => l.kind === 'reference').sort(f.sort === 'az' ? byTitle : byWhen);
     const lessons = shown.filter(l => l.kind === 'lesson');
-    const active = f.show !== 'all' || f.skill || f.week || f.when || f.from !== null || f.to !== null || search.value.trim();
-    const n = [f.show !== 'all', f.skill, f.week, f.when, f.from !== null || f.to !== null, f.sort !== 'new'].filter(Boolean).length;
+    const active = f.show !== 'all' || f.fav || f.skill || f.week || f.when || f.from !== null || f.to !== null || search.value.trim();
+    const n = [f.show !== 'all', f.fav, f.skill, f.week, f.when, f.from !== null || f.to !== null, f.sort !== 'new'].filter(Boolean).length;
     toggle.textContent = n ? `⚙ Filters (${n})` : '⚙ Filters';
     status.replaceChildren(active ? `Showing ${shown.length} of ${list.length}` : `${list.length} pages`,
       active ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => {
-        Object.assign(f, { show: 'all', skill: null, week: null, when: 0, from: null, to: null });
+        Object.assign(f, { show: 'all', fav: false, skill: null, week: null, when: 0, from: null, to: null });
         search.value = ''; fromIn.value = ''; toIn.value = '';
         changed();
       } }, '✕ Clear filters') : '');
 
     const sections: HTMLElement[] = [];
+    // quick access: the starred pages first, while nothing is filtered (they also stay in their own place below)
+    const favs = list.filter(l => l.favorite).sort(f.sort === 'az' ? byTitle : byWhen);
+    if (!active && favs.length) sections.push(el('section', { class: 'dash-section fav-section' }, el('h2', { class: 'section-title' }, '★ Favourites'), el('div', { class: 'lesson-grid' }, favs.map(item))));
     if (refs.length) sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, '📌 Reference'), el('div', { class: 'lesson-grid' }, refs.map(item))));
     if (f.sort === 'az') {
       if (lessons.length) sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, 'Lessons'), el('div', { class: 'lesson-grid' }, [...lessons].sort(byTitle).map(item))));
@@ -194,7 +231,7 @@ export async function mountLesson(root: HTMLElement, id: string): Promise<void> 
     el('a', { class: 'back-link', href: '#/lessons' }, '← All lessons'),
     el('header', { class: 'lesson-head' },
       el('div', { class: 'badges' }, l.day !== undefined ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null, l.kind === 'reference' ? el('span', { class: 'badge' }, '📌 Reference') : null, skillTag(l.skill ?? null), l.week ? el('span', { class: 'badge' }, `${cap(l.week)} week`) : null),
-      el('h1', null, l.title),
+      el('div', { class: 'lesson-title-row' }, el('h1', null, l.title), favButton(l.id, v.favorite, () => {})),
       l.summary ? el('p', { class: 'lesson-summary' }, l.summary) : null,
       el('small', { class: 'muted' }, `Updated ${fmtDate(v.updatedAt)}`)),
     l.sections.map(section),

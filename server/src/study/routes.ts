@@ -1,5 +1,5 @@
 /* Website API for lessons, the vocabulary bank and the mistakes log (Phase 8). Mounted behind the login. */
-import { BlockPatch, MISTAKE_CATEGORIES, MistakePatch, MistakeReviewBody, TodayQuery, WordPatch, type MistakeCategory } from '@ielts/shared';
+import { BlockPatch, LessonFavoriteBody, MISTAKE_CATEGORIES, MistakePatch, MistakeReviewBody, TodayQuery, WordPatch, type MistakeCategory } from '@ielts/shared';
 import { getPlan, today, updateBlock } from './plan';
 import type { Router } from 'express';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import type { Db } from '../db/client';
 import { notFound } from '../http/errors';
 import { listMastery } from './mastery';
 import { makeQuiz } from './vocab-quiz';
-import { getLesson, getVocabSet, listLessons, listMistakes, listVocabSets, reviewMistake, updateMistake, updateWord } from './store';
+import { getLesson, getVocabSet, listLessons, setLessonFavorite, listMistakes, listVocabSets, reviewMistake, updateMistake, updateWord } from './store';
 
 const MistakeQuery = z.strictObject({
   category: z.enum(MISTAKE_CATEGORIES).optional(),
@@ -28,6 +28,11 @@ export function mountStudyRoutes(api: Router, db: Db): void {
     const v = await getLesson(db, req.params.id);
     if (!v) throw notFound('Lesson not found');
     res.json(v);
+  });
+  api.put('/lessons/:id/favorite', async (req, res) => {
+    const { favorite } = LessonFavoriteBody.parse(req.body ?? {});
+    if (!(await setLessonFavorite(db, req.params.id, favorite))) throw notFound('Lesson not found');
+    res.json({ ok: true, favorite });
   });
 
   api.get('/vocab/sets', async (_req, res) => { res.json(await listVocabSets(db)); });

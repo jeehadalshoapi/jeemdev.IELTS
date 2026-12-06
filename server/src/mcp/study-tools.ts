@@ -64,11 +64,12 @@ export function registerStudyTools(server: McpServer, db: Db, origin: string): v
 
   const ListLessonsArgs = z.object({
     week: z.string().optional(), day: z.number().int().optional(),
-    skill: z.enum(LESSON_SKILLS).optional(), kind: z.enum(LESSON_KINDS).optional()
+    skill: z.enum(LESSON_SKILLS).optional(), kind: z.enum(LESSON_KINDS).optional(),
+    favorite: z.boolean().optional().describe('true = only the pages the student starred on the Lessons page')
   });
   server.registerTool('list_lessons', {
     title: 'List lessons',
-    description: 'Lessons and reference pages (id, title, day, week, skill, kind, summary), ordered by day.',
+    description: 'Lessons and reference pages (id, title, day, week, skill, kind, summary, date = the plan date of its day, favorite = starred by the student), ordered by day.',
     inputSchema: ListLessonsArgs,
     annotations: RO
   }, logged('list_lessons', async (a: z.infer<typeof ListLessonsArgs>) => ok({ lessons: await listLessons(db, a) })));
