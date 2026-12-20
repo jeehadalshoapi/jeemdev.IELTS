@@ -92,6 +92,13 @@
       "when": 1797783847062,
       "tag": "0012_lesson_places_exam",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797786138820,
+      "tag": "0013_workshop_step_kind",
+      "breakpoints": true
     }
   ]
 }

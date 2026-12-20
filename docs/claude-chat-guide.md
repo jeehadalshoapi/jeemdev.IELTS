@@ -53,54 +53,54 @@ Every page has a `section` (required by `create_lesson`; change it with `update_
 
 `set_exam` holds the test name and date (the dashboard countdown), the target bands, and my **current level** per skill. After every marked full test or mock, update `level` for that skill (`{ band, date, source }`). Don't use drills or single paragraphs for it.
 
-## 3. Mastery ladders (the site does the counting)
+## 3. Writing Workshop (the site does the counting)
 
-Create the steps with `upsert_mastery_step` (several at once with `steps: [...]`). Step ids:
+Each Task 2 question is practised part by part: plan + introduction → Body 1 → Body 2 → conclusion → assembled essay. Each part repeats until you mark it passed; then the next part opens. The old mastery ladders (W, S, V, R, L, P) are **retired**: the site no longer shows them. Don't create tests for them.
 
-| Ladder | Steps (id: title) | passRule |
+| Chain (ladder) | Question page (lesson, section `workshop`) | Steps (id · kind) |
 |---|---|---|
-| W Writing, one part at a time | `w1-introduction`: W1 Introduction · `w2-body`: W2 Body paragraph · `w3-skeleton`: W3 Essay skeleton · `w4-task2`: W4 Full Task 2 · `w5-task1-overview`: W5 Task 1 overview · `w6-task1`: W6 Full Task 1 | `{ "minBand": 7, "inARow": 2 }` |
-| S Spelling and accuracy | `s1-never-again`: S1 Never-again words · `s2-cast`: S2 CAST correction · `s3-collocations`: S3 Collocations | `{ "minPercent": 90, "inARow": 2 }` |
-| V Vocabulary sets | `v-set-<N>`: V Set N (order = N), one step per set | `{ "minPercent": 90, "inARow": 2 }` |
-| R Reading precision | `r1-word-box` · `r2-tfng` · `r3-completion` | `{ "minPercent": 85, "inARow": 2 }` (7/8 ≈ 87%) |
-| L Listening (from Day 30) | `l1-forms` · `l2-maps` · `l3-mcq` · `l4-notes` | `{ "minPercent": 85, "inARow": 2 }` |
-| P Speaking (from Day 37) | `p1-part1` · `p2-part2` · `p3-part3` | `{ "minBand": 7, "inARow": 2 }` |
+| `ws-q1` Q1 Opinion | `ws-t2-q1-opinion` | `ws-q1-plan` plan_intro · `ws-q1-body1` body1 · `ws-q1-body2` body2 · `ws-q1-conclusion` conclusion · `ws-q1-essay` assembled |
+| `ws-q2` Q2 Discussion | `ws-t2-q2-discussion` | the same five, `ws-q2-…` |
+| `ws-q3` Q3 Advantages vs disadvantages | `ws-t2-q3-adv-disadv` | the same five, `ws-q3-…` |
+| `ws-q4` Q4 Two-part question | `ws-t2-q4-two-part` | the same five, `ws-q4-…` |
+| `ws-q5` Q5 Positive / negative | `ws-t2-q5-pos-neg` | the same five, `ws-q5-…` |
+| `ws-t1` Task 1 | `ws-t1-overviews`, `ws-t1-comparisons` | `ws-t1-<visual>-overview` t1_overview · `ws-t1-<visual>-comparison` t1_comparison (visual = line, table, pies, bars, map) |
 
-Give each step its `task` (the small task) and, where there is one, its `lessonId`.
+- Steps: `upsert_mastery_step` with `kind`, `order` 1–5, `passRule: { "claude": true }`, `lessonId` = the question page, `task` = the pass rule in one line. The method page is `ws-guide` (section `workshop`, order 0).
+- **One test per step**, with the step's `masteryStepId` (it can be made ahead of time: a test of a locked step stays off my to-do list until the step opens), kind `practice`, no due date, title `Workshop Q1 · Body 1`:
+  - plan_intro: `writing_task2` with `mode: "plan_intro"`, `planTimeMin: 3`, `introTimeMin: 7`, `introMinWords: 40`;
+  - body1 / body2: `paragraph`, `structure: "PEEL"`, `minWords: 90`; conclusion: `paragraph`, `structure: "free"`, `minWords: 35`;
+  - assembled: `writing_task2` essay (`mode: "essay"`). The site fills the box with my passed introduction, bodies and conclusion;
+  - Task 1: `writing_task1` with the chart.
+- **A part that does not pass is written again on the SAME test.** Every attempt is a version (v1, v2…), and every version stays on the question page. Don't make a new test for a retry.
+- Later parts show my latest passed parts above the answer box, so the prompt of a body or conclusion test only needs the question and what to write.
+- **Marking:** `get_workshop { chain }` shows every version. Call `save_feedback` with **`passed: true` or `false`** against the rules below, and put the verdict and the one fix in the first lines of `summary` (the question page shows 3 lines). Without `passed` the version does not count, and the tool tells you so. Assembled essays also get `overallBand` and `criteria`.
 
-**Each mastery attempt is a new test** with the step's `masteryStepId` (a new prompt, new sentences or new words, so I never just remember the answers). Name it with `#<attempt>`. The site then does the rest:
+| Step | Pass when… |
+|---|---|
+| Plan | ≤ 3 min · question type named · key words of every question written in the plan · thesis line written · 2 body ideas, each with an example |
+| Introduction | ≤ 7 min · 40–55 words · no 3 words in a row copied from the question · thesis answers every question · position clear · ≤ 1 spelling mistake |
+| Body paragraph | 90–130 words · topic sentence linked to the thesis · explanation · an example that supports the point · closing sentence linked to the question · ≤ 2 spelling mistakes · none of the grammar habits (a/an, he/she/it + s, no "had" for finished time) |
+| Conclusion | 35–55 words · same position as the introduction · main reasons in new words · no new ideas · answers every question |
+| Assembled essay | 260–300 words · band 6+ with Task Response 6+ |
+| Task 1 introduction + overview | paraphrased introduction (no 3-word copies) · 2-sentence overview with 2–3 key features · no detailed numbers · correct unit words |
+| Task 1 comparison paragraph | 70–100 words · at least 2 direct comparisons · correct figures with about / around · correct tenses · % for levels, percentage points for differences |
 
-- an auto-marked test counts when I submit it;
-- a writing or speaking test counts when you call `save_feedback` with an `overallBand`;
-- for a sentence-rewrite step (S2), give every item `"correct": true/false` in `save_feedback.items`, and the site counts the percentage.
+(The plan_intro step passes when both the plan and the introduction pass. Times are in `get_attempt` → drill.)
 
-When the rule is met, the step is passed and the next step opens on its own. Don't track this by hand. The Mastery page and `list_mastery` are the only record (so remove the "My current steps" table from `ref-mastery` and link to the Mastery page instead).
-
-The dashboard shows only the newest test of each open step, so always create the next attempt's test before the plan day that needs it.
-
-- **V steps:** a vocabulary quiz has both `vocabularySetId` and `masteryStepId`.
-- **S1:** use the `dictation` question type (skill `vocabulary`, see `get_test_format`), 15 words in sentences, `accept` = the exact spelling.
-- **Stuck rule:** if `get_mastery_step` shows 4 attempts without a pass, change the method (a mini-lesson, a different task type) instead of repeating.
-- **Recheck:** after a full test or mock, if a passed skill slips there, call `update_mastery_step` with `status: "recheck"`. The step comes back for one more pass.
-- **Mastery blocks in the plan:** section `mastery`, title `Mastery <step> #<n>`, and the `testId` once the test exists.
+- **Plan blocks:** section `mastery`, title `Q1 Opinion · Body 1`, and the step's `testId`. The dashboard shows the next workshop step by itself.
+- **Stuck rule:** 4 versions without a pass → a short mini-lesson on that part before the next version.
+- After writing `ws-guide`, archive `ref-mastery` with `replacedBy: "ws-guide"`.
 
 ## 4. Marking
 
-- Mark with `get_latest_attempt` / `get_attempt`, then `save_feedback`. Always give `overallBand` for writing and speaking (otherwise the mastery step can't count it).
-- Put spelling, grammar and collocation slips in `mistakes` with `"addToLog": true`, so they reach My Mistakes. Never-again words are what S1 dictations are made from.
+- Mark with `get_latest_attempt` / `get_attempt`, then `save_feedback`. Give `overallBand` for full writing and speaking tasks, and `passed` for every Writing Workshop step (section 3).
+- Put spelling, grammar and collocation slips in `mistakes` with `"addToLog": true`, so they reach My Mistakes. Never-again words are what the daily spelling dictations are made from.
 - Use `update_word` / `record_vocab_result` only for flashcard self-tests done outside the site. Quizzes on the site log themselves.
 
-## 5. One-time set-up (do this once, now)
+## 5. One-time set-up of the Writing Workshop
 
-Already done on the site: Days 24–45 have sections, re-tests are on Days 25/30/35/40/45, the two mastery tests are linked (`Mastery S1 #1`, `Mastery W1 #1`), and `ref-mastery` points to the Mastery page. What's left:
-
-1. Create ladders W, S, V (one step per set, Sets 3–10) and R with `upsert_mastery_step`, using the ids, titles and pass rules in section 3. Give each step its `task` from the `ref-mastery` page, and these `lessonId`s:
-   - W1 `day24-task-response`;
-   - W2–W4 `ref-writing-task2`;
-   - W5–W6 `ref-writing-task1`;
-   - S1–S2 `ref-writing-accuracy`;
-   - S3 `ref-phrase-bank`;
-   - R `ref-reading`.
-   The first step of each ladder becomes active by itself.
-2. Check with `list_mastery` that the tests "Mastery S1 #1" and "Mastery W1 #1" show under S1 and W1.
-3. Tell me what you created, in a short list.
+1. Write `ws-guide` (the method: plan → introduction → bodies → conclusion → assembled, the pass rules, how versions work) and the five question pages `ws-t2-q1-opinion` … `ws-t2-q5-pos-neg` (the question, what the essay must contain, the method for that type), all in section `workshop` (order 0–5), plus `ws-t1-overviews` and `ws-t1-comparisons` (order 6–7).
+2. Create the chains in section 3 with `upsert_mastery_step` (the first step of each becomes active by itself), and the test of each first step.
+3. Archive `ref-mastery` (`replacedBy: "ws-guide"`).
+4. Check with `get_workshop` that every chain shows its current step and its test, then tell me what you created in a short list.

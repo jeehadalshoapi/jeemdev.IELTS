@@ -43,7 +43,7 @@ export function appHeader(subtitle: string, back = false): HTMLElement {
     el('nav', { class: 'tabs' },
       el('a', { href: '#/', class: here === 'dashboard' ? 'active' : '' }, 'Dashboard'),
       el('a', { href: '#/done', class: here === 'done' ? 'active' : '' }, 'Done'),
-      el('a', { href: '#/mastery', class: here === 'mastery' ? 'active' : '' }, 'Mastery'),
+      el('a', { href: '#/workshop', class: here === 'workshop' || here === 'mastery' ? 'active' : '' }, 'Workshop'),
       el('a', { href: '#/lessons', class: here === 'lessons' || here === 'lesson' ? 'active' : '' }, 'Lessons'),
       el('a', { href: '#/vocab', class: here === 'vocab' ? 'active' : '' }, 'Vocabulary'),
       el('a', { href: '#/mistakes', class: here === 'mistakes' ? 'active' : '' }, 'Mistakes'),

@@ -6,11 +6,11 @@ import type { Db } from '../db/client';
 import { deleteStep, getStep, listMastery, stepTests, updateStep, upsertSteps } from '../study/mastery';
 import { fail, logged, ok } from './common';
 
-const STEP_FORMAT = '{ id: "w1-introduction", ladder: "W", ladderTitle?: "Writing, one part at a time", order: 1, title: "W1 Introduction", task?: "5-min plan + 2-sentence introduction", lessonId?: "day24-task-response", passRule: { minBand: 7, inARow: 2 } (writing / speaking: Claude\'s overall band, or the estimated band of reading / listening) or { minPercent: 90, inARow: 2 } (auto-marked tests), status?: locked | active | passed | recheck }';
+const STEP_FORMAT = '{ id: "w1-introduction", ladder: "W", ladderTitle?: "Writing, one part at a time", order: 1, title: "W1 Introduction", task?: "5-min plan + 2-sentence introduction", lessonId?: "day24-task-response", kind?: plan_intro | body1 | body2 | conclusion | assembled | t1_overview | t1_comparison (Writing Workshop steps), passRule: { minBand: 7, inARow: 2 } (writing / speaking: Claude\'s overall band, or the estimated band of reading / listening) or { minPercent: 90, inARow: 2 } (auto-marked tests) or { claude: true } (Writing Workshop: save_feedback with passed: true / false decides), status?: locked | active | passed | recheck }';
 
 const brief = (s: MasteryStep) => ({
   id: s.id, ladder: s.ladder, order: s.order, title: s.title, status: s.status, passRule: s.passRule, passRuleText: describePassRule(s.passRule),
-  passesInARow: s.passesInARow, attempts: s.attempts.length, ...(s.task ? { task: s.task } : {}), ...(s.lessonId ? { lessonId: s.lessonId } : {})
+  passesInARow: s.passesInARow, attempts: s.attempts.length, ...(s.task ? { task: s.task } : {}), ...(s.lessonId ? { lessonId: s.lessonId } : {}), ...(s.kind ? { kind: s.kind } : {})
 });
 
 export function registerMasteryTools(server: McpServer, db: Db, origin: string): void {
@@ -71,7 +71,8 @@ export function registerMasteryTools(server: McpServer, db: Db, origin: string):
       task: z.string().nullable().optional(),
       lessonId: z.string().nullable().optional(),
       order: z.number().int().optional(),
-      passRule: z.record(z.string(), z.unknown()).optional().describe('{ "minBand": 7, "inARow": 2 } or { "minPercent": 90, "inARow": 2 }'),
+      kind: z.string().nullable().optional().describe('Writing Workshop step kind: plan_intro, body1, body2, conclusion, assembled, t1_overview, t1_comparison'),
+      passRule: z.record(z.string(), z.unknown()).optional().describe('{ "minBand": 7, "inARow": 2 }, { "minPercent": 90, "inARow": 2 } or { "claude": true }'),
       resetAttempts: z.boolean().optional().describe('true = clear the attempts that counted so far (a fresh start)')
     }).optional().describe('the fields to change'),
     status: z.enum(MASTERY_STATUSES).optional().describe('short form of changes.status'),

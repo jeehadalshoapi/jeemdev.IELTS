@@ -38,7 +38,8 @@ export async function mountReview(root: HTMLElement, attemptId: string): Promise
     attempt: { id: r.attempt.id, testId: r.attempt.testId, status: r.attempt.status, mode: r.attempt.mode, answers: r.attempt.answers, state: r.attempt.state, startedAt: r.attempt.startedAt, submittedAt: r.attempt.submittedAt, autoSubmitted: r.attempt.autoSubmitted },
     test: r.test,
     timing: { limitSec: null, remainingSec: null, deadline: null, serverNow: new Date().toISOString(), spentSec: r.attempt.timeSpentSec },
-    recordings: r.recordings ?? {}
+    recordings: r.recordings ?? {},
+    workshop: null
   };
   return new Runner(root, view, r).handle();
 }
@@ -232,6 +233,7 @@ class Runner {
       state: this.state,
       setState: (key, value) => { self.state[key] = value; if (!self.review) self.sync.setState(key, value); },
       recordings: { ...(this.view.recordings ?? {}) },
+      workshop: this.view.workshop ?? null,
       everySecond: fn => { self.tickers.push(fn); },
       paused: () => self.paused,
       onDestroy: fn => { self.cleanups.push(fn); },

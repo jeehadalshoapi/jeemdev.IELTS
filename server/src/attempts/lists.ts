@@ -22,7 +22,7 @@ async function buildLists(db: Db) {
   for (const t of testRows) if (t.content.masteryStepId && !newestOfStep.has(t.content.masteryStepId)) newestOfStep.set(t.content.masteryStepId, t.id);
   const completed = summaries.filter(s => s.status !== 'in_progress').sort((a, b) => (b.submittedAt ?? '').localeCompare(a.submittedAt ?? ''));
 
-  const item = (t: TestRow): TestListItem & { finished: boolean } => {
+  const item = (t: TestRow): TestListItem & { finished: boolean; waiting: boolean } => {
     const mine = summaries.filter(s => s.testId === t.id);
     const step = t.content.masteryStepId ? stepById.get(t.content.masteryStepId) : undefined;
     const last = completed.find(s => s.testId === t.id) ?? null;
@@ -35,18 +35,20 @@ async function buildLists(db: Db) {
       lastAttempt: last,
       mastery: step ? { stepId: step.id, title: step.title, status: step.status, passesInARow: trailingPasses(step.attempts), inARow: step.passRule.inARow } : null,
       // finished = submitted at least once — except the newest test of a mastery step still to pass (it repeats)
-      finished: !!last && (!step || step.status === 'passed' || newestOfStep.get(step.id) !== t.id)
+      finished: !!last && (!step || step.status === 'passed' || newestOfStep.get(step.id) !== t.id),
+      // a Writing Workshop test made ahead of time waits until its step opens (it is not on the to-do list yet)
+      waiting: !!step && step.status === 'locked' && !last
     };
   };
   const items = testRows.map(item);
-  const strip = ({ finished: _f, ...rest }: TestListItem & { finished: boolean }): TestListItem => rest;
+  const strip = ({ finished: _f, waiting: _w, ...rest }: TestListItem & { finished: boolean; waiting: boolean }): TestListItem => rest;
   return { items, strip, summaries, completed };
 }
 
 export async function dashboardLists(db: Db, now = new Date()): Promise<DashboardResponse> {
   const { items, strip, summaries, completed } = await buildLists(db);
   return {
-    assigned: items.filter(t => !t.finished || t.inProgressAttemptId).map(strip),
+    assigned: items.filter(t => (!t.finished && !t.waiting) || t.inProgressAttemptId).map(strip),
     inProgress: summaries.filter(s => s.status === 'in_progress'),
     doneCount: items.filter(t => t.finished).length,
     feedbackReady: completed.filter(a => a.feedbackReady).length,

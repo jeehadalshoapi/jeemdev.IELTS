@@ -240,7 +240,7 @@ function orderCriteria(list: Array<[string, number]>): Array<[string, number]> {
   const rank = (k: string) => { const i = order.indexOf(k.toUpperCase()); return i < 0 ? order.length : i; };
   return [...list].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
 }
-const KNOWN_FIELDS = new Set(['overallBand', 'criteria', 'summary', 'mistakes', 'correctedText', 'nextSteps', 'savedAt']);
+const KNOWN_FIELDS = new Set(['overallBand', 'criteria', 'summary', 'mistakes', 'correctedText', 'nextSteps', 'savedAt', 'passed']);
 
 /** scrolls to an answer row or card and flashes it */
 function jumpTo(id: string): void {
@@ -278,6 +278,8 @@ function feedbackCard(f: Feedback, fb: RoutedFeedback, parts: ResultView['test']
   return el('section', { class: 'card feedback-card has-feedback' },
     el('div', { class: 'card-head' },
       el('h3', { class: 'card-title' }, '✓ Claude’s feedback'),
+      // Writing Workshop step (Phase 18): Claude's verdict against the step's pass rule
+      f.passed === true ? el('span', { class: 'pill-ok ws-verdict' }, '✓ Step passed') : f.passed === false ? el('span', { class: 'pill-warn ws-verdict' }, 'Not passed yet: write it again') : null,
       savedAt ? el('span', { class: 'muted fb-saved' }, `Marked by Claude on ${fmtDate(savedAt)}`) : null),
 
     typeof f.overallBand === 'number' || criteria.length

@@ -39,7 +39,9 @@ export const Feedback = z.looseObject({
   })).optional(),
   /** an improved version of a writing answer */
   correctedText: Text.optional(),
-  nextSteps: z.array(Text).default([])
+  nextSteps: z.array(Text).default([]),
+  /** Writing Workshop (Phase 18): this step passed its pass rule (or not); a step with passRule { claude: true } needs it */
+  passed: z.boolean({ error: 'must be true or false' }).optional()
 });
 
 export type FeedbackMistake = z.output<typeof FeedbackMistake>;

@@ -7,6 +7,7 @@ import type { Db } from '../db/client';
 import { notFound } from '../http/errors';
 import { createFolder, deleteFolder, listFolders, setLessonFolders, updateFolder } from './folders';
 import { listMastery } from './mastery';
+import { listWorkshop } from './workshop';
 import { isUuid } from '../attempts/service';
 import { makeQuiz } from './vocab-quiz';
 import { getLesson, getVocabSet, listLessons, setLessonArchived, setLessonFavorite, listMistakes, listVocabSets, reviewMistake, updateMistake, updateWord } from './store';
@@ -23,8 +24,9 @@ export function mountStudyRoutes(api: Router, db: Db): void {
   api.get('/plan', async (_req, res) => { res.json(await getPlan(db)); });
   api.patch('/plan/blocks/:id', async (req, res) => { res.json(await updateBlock(db, req.params.id, BlockPatch.parse(req.body ?? {}).status)); });
 
-  /* ---------- mastery ladders (Phase 12) ---------- */
+  /* ---------- mastery ladders (Phase 12) and the Writing Workshop (Phase 18) ---------- */
   api.get('/mastery', async (_req, res) => { res.json(await listMastery(db)); });
+  api.get('/workshop', async (_req, res) => { res.json({ chains: await listWorkshop(db) }); });
 
   /* ---------- the exam: date, targets, current level (Phase 17) ---------- */
   api.get('/exam', async (_req, res) => { res.json(await getExam(db)); });

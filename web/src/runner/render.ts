@@ -1,7 +1,7 @@
 /* Renders parts and question groups of the new test format (converted from the old js/exam-render.js). */
 import {
   describeWordLimit, letter, TFNG_CHOICES, YNNG_CHOICES,
-  type AnswerValue, type AttemptMode, type Chart, type CompletionGroup, type DictationPlay, type MatchingLikeGroup, type RecordingInfo, type Option, type Part, type QuestionGroup, type SectionSkill
+  type AnswerValue, type AttemptMode, type Chart, type CompletionGroup, type DictationPlay, type MatchingLikeGroup, type RecordingInfo, type Option, type Part, type QuestionGroup, type SectionSkill, type WorkshopContext
 } from '@ielts/shared';
 import { $, $$, el } from '../lib/dom';
 import { renderChart } from './charts';
@@ -19,6 +19,8 @@ export interface RenderCtx {
   setState(key: string, value: unknown): void;
   /** speaking recordings saved so far, by item id */
   recordings: Record<string, RecordingInfo>;
+  /** Writing Workshop (Phase 18): the passed earlier parts, shown above the answer box */
+  workshop: WorkshopContext | null;
   /** called once a second while the test is open; running = not paused and the page is visible */
   everySecond(fn: (running: boolean) => void): void;
   paused(): boolean;
@@ -64,7 +66,7 @@ export function renderPart(ctx: RenderCtx, part: Part, pi: number, section: Sect
       : zone('prompt', 'pane-left', ...part.questionGroups.map(g => writingPrompt(g)));
     const right = section === 'reading'
       ? zone('questions', 'pane-right', ...part.questionGroups.map(g => renderGroup(ctx, g)))
-      : el('div', { class: 'pane pane-right' }, ...part.questionGroups.map(g => writingAnswer(ctx, g)));
+      : el('div', { class: 'pane pane-right' }, pi === 0 ? workshopParts(ctx) : null, ...part.questionGroups.map(g => writingAnswer(ctx, g)));
     const split = el('div', { class: 'cd-split show-left' },
       left,
       el('div', { class: 'divider no-hl', title: 'Drag to resize · double-click to reset' }, el('span', null, '⋮')),
@@ -399,6 +401,19 @@ function writingPrompt(g: QuestionGroup): HTMLElement {
     g.type === 'writing_task1' && g.imageUrl ? el('img', { class: 'w-img', src: g.imageUrl, alt: '' }) : null,
     g.type === 'writing_task1' ? g.charts.map(renderChart) : null,
     g.type === 'paragraph' && g.structure === 'PEEL' ? el('p', { class: 'muted' }, 'Structure: Point · Explain · Example · Link') : null);
+}
+
+/** Writing Workshop: the latest passed earlier parts, read only, so this part is written for the same thesis */
+function workshopParts(ctx: RenderCtx): HTMLElement | null {
+  const w = ctx.workshop;
+  if (!w || !w.parts.length) return null;
+  const assembled = w.step.kind === 'assembled';
+  return el('details', { class: 'ws-context no-hl', open: !assembled },
+    el('summary', null, assembled ? '📎 Your passed parts (already joined in the box below)' : '📎 What you wrote before (passed)'),
+    w.parts.map(p => el('div', { class: 'ws-part', dataset: { kind: p.kind } },
+      el('div', { class: 'ws-part-label' }, `${p.label} · v${p.version}`),
+      p.plan ? el('div', { class: 'ws-plan' }, el('b', null, 'Plan: '), p.plan) : null,
+      el('div', { class: 'ws-text' }, p.text))));
 }
 
 export function textArea(ctx: RenderCtx, value: string, minWords: number, label: string | null, onChange: (v: string) => void, rows?: number): HTMLElement {
