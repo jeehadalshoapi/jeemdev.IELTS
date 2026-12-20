@@ -64,7 +64,7 @@ Each Task 2 question is practised part by part: plan + introduction → Body 1 �
 | `ws-q3` Q3 Advantages vs disadvantages | `ws-t2-q3-adv-disadv` | the same five, `ws-q3-…` |
 | `ws-q4` Q4 Two-part question | `ws-t2-q4-two-part` | the same five, `ws-q4-…` |
 | `ws-q5` Q5 Positive / negative | `ws-t2-q5-pos-neg` | the same five, `ws-q5-…` |
-| `ws-t1` Task 1 | `ws-t1-overviews`, `ws-t1-comparisons` | `ws-t1-<visual>-overview` t1_overview · `ws-t1-<visual>-comparison` t1_comparison (visual = line, table, pies, bars, map) |
+| `ws-t1` Task 1 | `ws-t1-overviews`, `ws-t1-comparisons` | `ws-t1-<visual>-overview` t1_overview · `ws-t1-<visual>-comparison` t1_comparison (visual = line, table, pies; the bar chart and the map are full 20-minute Task 1 reports in week 4, not steps) |
 
 - Steps: `upsert_mastery_step` with `kind`, `order` 1–5, `passRule: { "claude": true }`, `lessonId` = the question page, `task` = the pass rule in one line. The method page is `ws-guide` (section `workshop`, order 0).
 - **One test per step**, with the step's `masteryStepId` (it can be made ahead of time: a test of a locked step stays off my to-do list until the step opens), kind `practice`, no due date, title `Workshop Q1 · Body 1`:
@@ -99,6 +99,9 @@ Each Task 2 question is practised part by part: plan + introduction → Body 1 �
 - Use `update_word` / `record_vocab_result` only for flashcard self-tests done outside the site. Quizzes on the site log themselves.
 
 ## 5. One-time set-up of the Writing Workshop
+
+**Done on 20 Dec 2026** (by Claude Code): all of the below, every Task 2 test (25) and the Task 1 step tests (6) made ahead of time, the bar-chart and map reports, and the study plan Days 52–86 (20 Dec – 23 Jan) with each test linked to its day. Still to make when the time comes: the full mocks' Writing tests, the week 4 new-topic essays and the week 5 timed Task 1 + Task 2 (the day before each).
+
 
 1. Write `ws-guide` (the method: plan → introduction → bodies → conclusion → assembled, the pass rules, how versions work) and the five question pages `ws-t2-q1-opinion` … `ws-t2-q5-pos-neg` (the question, what the essay must contain, the method for that type), all in section `workshop` (order 0–5), plus `ws-t1-overviews` and `ws-t1-comparisons` (order 6–7).
 2. Create the chains in section 3 with `upsert_mastery_step` (the first step of each becomes active by itself), and the test of each first step.
