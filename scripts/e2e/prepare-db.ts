@@ -226,7 +226,7 @@ await saveAttempt(d.db, abandonedAttempt, { answers: { q1: 'TRUE' } }, 'e2e');
 
 // Phase 17: the Lessons page sections (a pinned "Start here", guides in a manual order, Course history with groups,
 // a hidden page, an archived duplicate, one page not sorted yet), the exam (countdown, level, target), a busy day
-await saveLesson(d.db, { id: 'start-here', section: 'start', pinned: true, kind: 'reference', skill: 'general', title: 'Start here', summary: 'Test date, this week, top mistakes.', sections: [{ markdown: 'Read me first.' }] }, 'create');
+await saveLesson(d.db, { id: 'start-here', section: 'start', pinned: true, kind: 'reference', skill: 'general', title: 'Start here', summary: 'Test date, this week, top mistakes.', sections: [{ markdown: 'Read me first. Then open the [Writing Workshop](#/workshop).' }] }, 'create');
 await saveLesson(d.db, { id: 'ref-site-organization', section: 'hidden', kind: 'reference', title: 'How the site is organised', sections: [{ markdown: 'Rules for Claude.' }] }, 'create');
 await updateLesson(d.db, 'ref-speaking', { section: 'guides', order: 1 });
 await updateLesson(d.db, 'tfng-rules', { section: 'guides', order: 2 });

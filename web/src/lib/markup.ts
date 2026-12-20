@@ -2,9 +2,16 @@
 import type { Passage } from '@ielts/shared';
 import { esc } from './dom';
 
-/** escape + **bold** + *italic* */
+/**
+ * A link to a page of this site only: [Writing Workshop](#/workshop), [Guide 5](#/lesson/ref-guide-writing-task2).
+ * The target must be a hash route with plain characters, so a link can never leave the site or run script.
+ */
+const SITE_LINK = /\[([^\]\n]{1,120})\]\((#\/[A-Za-z0-9/_\-?=.]{0,200})\)/g;
+
+/** escape + [site links](#/…) + **bold** + *italic* */
 export function inlineMd(text: string): string {
   return esc(text)
+    .replace(SITE_LINK, '<a href="$2">$1</a>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>');
 }

@@ -48,6 +48,7 @@ Every page has a `section` (required by `create_lesson`; change it with `update_
 
 - **Replace, don't duplicate.** When a page is out of date or a copy, first merge anything useful from it into its replacement, then archive it: `update_lesson { id, changes: { archived: true, replacedBy: "<new id>" } }`. It leaves the Lessons page, stays readable with a "Replaced by" banner, and I can restore it. `list_lessons` leaves archived pages out (`includeArchived: true` shows them).
 - Moving a page (`section`, `order`, `pinned`, `group`, `archived`) does not mark it "Updated".
+- **Links:** lesson text can link pages of the site: `[Review guide 5](#/lesson/ref-guide-writing-task2)`, `[Workshop](#/workshop)`, `[My Mistakes](#/mistakes)`, `[plan](#/plan)`. Only `#/` links work (no outside websites).
 
 ### The exam (dashboard)
 
