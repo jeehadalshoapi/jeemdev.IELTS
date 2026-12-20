@@ -1,6 +1,6 @@
 /*
- * Study plan (Phase 10, ielts-site-spec.md item 8): the dashboard's Today card (today's blocks, blocks still open
- * from earlier days, the "re-test the sets" reminder every 5th day) and the whole plan on #/plan.
+ * Study plan (Phase 10, ielts-site-spec.md item 8): the dashboard's Today card (Phase 17: one line per block, the
+ * day notes and earlier open items folded) and the whole plan on #/plan.
  */
 import { PLAN_SECTIONS, PLAN_SECTION_TITLES, type BlockStatus, type PlanBlock, type PlanDay, type TodayResponse } from '@ielts/shared';
 import { api } from '../lib/api';
@@ -11,8 +11,8 @@ import { appHeader } from './common';
 
 export const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-/** a block: tick box, title, minutes, link to what it is about */
-function blockRow(b: PlanBlock, links: TodayResponse['links'], onChange: (b: PlanBlock) => void, extra?: string): HTMLElement {
+/** a block: tick box, title, minutes, link to what it is about; compact = one line (dashboard): no note, no Skip */
+function blockRow(b: PlanBlock, links: TodayResponse['links'], onChange: (b: PlanBlock) => void, extra?: string, compact = false): HTMLElement {
   const box = el('input', { type: 'checkbox', checked: b.status === 'done', 'aria-label': `Done: ${b.title}` });
   box.addEventListener('change', async () => {
     try { const r = await api<{ block: PlanBlock }>(`/plan/blocks/${encodeURIComponent(b.id)}`, { method: 'PATCH', body: { status: box.checked ? 'done' : 'todo' } }); onChange(r.block); }
@@ -28,13 +28,14 @@ function blockRow(b: PlanBlock, links: TodayResponse['links'], onChange: (b: Pla
   const link = b.testId ? el('a', { class: 'btn btn-sm btn-primary', href: `#/test/${b.testId}` }, `▶ ${links.tests[b.testId] ? 'Open' : 'Test'}`)
     : b.lessonId ? el('a', { class: 'btn btn-sm', href: `#/lesson/${encodeURIComponent(b.lessonId)}` }, '📘 Lesson')
       : b.vocabularySetId ? el('a', { class: 'btn btn-sm', href: `#/vocab/${encodeURIComponent(b.vocabularySetId)}` }, '🔤 Set') : null;
-  return el('li', { class: `plan-block st-${b.status}` },
+  return el('li', { class: `plan-block st-${b.status}${compact ? ' compact' : ''}`, dataset: { blockId: b.id } },
     el('label', { class: 'plan-check' }, box,
       el('span', null, el('b', null, b.title), b.minutes ? el('span', { class: 'muted' }, ` · ${b.minutes} min`) : null, extra ? el('span', { class: 'muted' }, ` · ${extra}`) : null,
-        b.note ? el('div', { class: 'muted plan-note' }, b.note) : null,
-        b.testId && links.tests[b.testId] ? el('div', { class: 'muted plan-note' }, links.tests[b.testId]) : null,
-        b.lessonId && links.lessons[b.lessonId] ? el('div', { class: 'muted plan-note' }, links.lessons[b.lessonId]) : null)),
-    el('span', { class: 'plan-actions' }, link, skip));
+        compact ? null : [
+          b.note ? el('div', { class: 'muted plan-note' }, b.note) : null,
+          b.testId && links.tests[b.testId] ? el('div', { class: 'muted plan-note' }, links.tests[b.testId]) : null,
+          b.lessonId && links.lessons[b.lessonId] ? el('div', { class: 'muted plan-note' }, links.lessons[b.lessonId]) : null])),
+    el('span', { class: 'plan-actions' }, link, compact ? null : skip));
 }
 
 /**
@@ -56,31 +57,44 @@ function blockList(blocks: PlanBlock[], row: (b: PlanBlock) => HTMLElement): HTM
     }));
 }
 
-/** the Today card at the top of the dashboard; null when there is no plan at all */
+/** how many of today's blocks the dashboard lists before "+N more" (spec v1 §5) */
+const TODAY_SHOWN = 4;
+const sectionRank = (b: PlanBlock) => (b.section ? PLAN_SECTIONS.indexOf(b.section) + 1 : 0);
+
+/**
+ * The Today card on the dashboard (Phase 17, spec v1 §5): today's blocks only, one line each (title · minutes · Open ·
+ * tick), the first four then "+N more"; the day notes and the blocks still open from earlier days fold into one line
+ * each. The every-5th-day re-test shows only when it is a block of the day. Null when there is no plan at all.
+ */
 export async function todayCard(): Promise<HTMLElement | null> {
   let t: TodayResponse;
   try { t = await api<TodayResponse>(`/plan/today?date=${localToday()}`); } catch { return null; }
-  if (!t.today && !t.pending.length && !t.next && !t.review) return null;
+  if (!t.today && !t.pending.length && !t.next) return null;
   const card = el('section', { class: 'card today-card' });
+  let showAll = false;
   const draw = () => {
     const d = t.today;
-    if (d) { d.done = d.blocks.filter(b => b.status !== 'todo').length; }
+    const blocks = d ? [...d.blocks].sort((a, b) => sectionRank(a) - sectionRank(b)) : [];
+    const done = blocks.filter(b => b.status !== 'todo').length;
+    const shown = showAll ? blocks : blocks.slice(0, TODAY_SHOWN);
+    const row = (b: PlanBlock, extra?: string) => blockRow(b, t.links, nb => { Object.assign(b, nb); draw(); }, extra, true);
     setChildren(card,
       el('div', { class: 'card-head' },
-        el('h3', { class: 'card-title' }, d ? `Today: Day ${d.day} · ${d.title}` : t.next ? `Next: Day ${t.next.day} on ${fmtDay(t.next.date)} · ${t.next.title}` : 'Study plan'),
-        d ? el('span', { class: d.done === d.total ? 'pill-ok' : 'badge' }, `${d.done} of ${d.total} block${d.total === 1 ? '' : 's'} done`) : null,
+        el('h3', { class: 'card-title' }, d ? `Today · Day ${d.day}: ${d.title}` : 'Today'),
+        blocks.length ? el('span', { class: done === blocks.length ? 'pill-ok' : 'badge' }, `${done}/${blocks.length} done`) : null,
         el('a', { class: 'btn btn-ghost btn-sm', href: '#/plan' }, 'Whole plan →')),
-      d && d.total ? el('div', { class: 'today-bar', role: 'img', 'aria-label': `${d.done} of ${d.total} done` }, el('span', { style: { width: `${(d.done / d.total) * 100}%` } })) : null,
-      t.review ? el('div', { class: 'review-banner' }, el('b', null, `🔁 Day ${t.review.day}: re-test Sets ${t.review.sets.map(s => s.number ?? s.theme).join(', ')}`),
-        el('span', { class: 'row-actions' }, t.review.sets.slice(0, 12).map(s => el('a', { class: 'btn btn-sm', href: `#/vocab/${encodeURIComponent(s.id)}` }, s.number !== null ? `Set ${s.number}` : s.theme)))) : null,
-      d?.notes ? el('p', { class: 'muted' }, d.notes) : null,
-      d && d.blocks.length ? blockList(d.blocks, b => blockRow(b, t.links, nb => { Object.assign(b, nb); draw(); })) : null,
-      t.pending.length ? el('div', { class: 'pending' },
-        el('h4', null, `Still open from earlier days (${t.pending.length})`),
-        el('ul', { class: 'plan-blocks' }, t.pending.slice(0, 8).map(p => blockRow(p.block, t.links, nb => {
+      !d ? el('p', { class: 'muted' }, t.next ? `Nothing planned today. Next: Day ${t.next.day} on ${fmtDay(t.next.date)} · ${t.next.title}` : 'Nothing planned today.') : null,
+      d?.notes ? el('details', { class: 'day-notes' }, el('summary', null, 'Day notes'), el('p', { class: 'muted' }, d.notes)) : null,
+      shown.length ? el('ul', { class: 'plan-blocks' }, shown.map(b => row(b))) : null,
+      blocks.length > TODAY_SHOWN ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm more-blocks', onclick: () => { showAll = !showAll; draw(); } },
+        showAll ? 'Show fewer' : `+${blocks.length - TODAY_SHOWN} more`) : null,
+      t.pending.length ? el('details', { class: 'pending' },
+        el('summary', null, `Earlier open items (${t.pending.length})`),
+        el('ul', { class: 'plan-blocks' }, t.pending.slice(0, 12).map(p => blockRow(p.block, t.links, nb => {
           if (nb.status !== 'todo') t.pending = t.pending.filter(x => x.block.id !== nb.id); else Object.assign(p.block, nb);
           draw();
-        }, `Day ${p.day}`)))) : null);
+        }, `Day ${p.day}`, true))),
+        t.pending.length > 12 ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/plan' }, `All ${t.pending.length} on the plan →`) : null) : null);
   };
   draw();
   return card;

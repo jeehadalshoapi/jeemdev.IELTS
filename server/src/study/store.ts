@@ -3,7 +3,7 @@
  * so both apply the same rules (dedupe of mistakes, word status after a quiz, mastered after 3 reviews).
  */
 import {
-  Lesson, MASTERED_AFTER, MistakeInput, MistakePatch, pairKey, VocabResult, VocabSet, WORD_STATUSES,
+  Lesson, LessonPlacement, MASTERED_AFTER, MistakeInput, PLACEMENT_KEYS, MistakePatch, pairKey, VocabResult, VocabSet, WORD_STATUSES,
   type LessonSummary, type LessonView, type MistakeCategory, type MistakeRow, type VocabResultRow, type VocabSetSummary,
   type VocabSetView, type VocabWordRow, type WordStatus
 } from '@ielts/shared';
@@ -21,31 +21,88 @@ const lessonSummary = (r: typeof lessons.$inferSelect, dates: Map<number, string
   summary: r.document.summary ?? null, updatedAt: r.updatedAt.toISOString(), createdAt: r.createdAt.toISOString(),
   date: r.day !== null ? dates.get(r.day) ?? null : null,
   favorite: r.favorite,
-  folders: folders.get(r.id) ?? []
+  folders: folders.get(r.id) ?? [],
+  ...placementOf(r)
 });
+
+function placementOf(r: typeof lessons.$inferSelect): LessonView['placement'] {
+  return {
+    section: r.section ?? null, order: r.sortOrder ?? null, pinned: r.pinned, group: r.group ?? null,
+    archived: r.archived, archivedAt: r.archivedAt?.toISOString() ?? null, replacedBy: r.replacedBy ?? null
+  };
+}
 
 function lessonColumns(l: Lesson) {
   return { title: l.title, day: l.day ?? null, week: l.week ?? null, skill: l.skill ?? null, kind: l.kind, document: l };
 }
 
-/** throws a zod error (with paths) when the lesson is not valid */
+/** takes the placement fields (section, order, pinned, group, archived, replacedBy) out of a lesson or a change list */
+export function splitPlacement(input: unknown): { rest: unknown; placement: LessonPlacement } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { rest: input, placement: {} };
+  const rest: Record<string, unknown> = {}, place: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input)) ((PLACEMENT_KEYS as readonly string[]).includes(k) ? place : rest)[k] = v;
+  return { rest, placement: LessonPlacement.parse(place) };
+}
+
+/** checked before anything is written, so a bad replacedBy saves nothing */
+async function checkPlacement(db: Db, id: string, p: LessonPlacement): Promise<void> {
+  if (!p.replacedBy) return;
+  if (p.replacedBy === id) throw new HttpError(400, 'bad_request', 'replacedBy: a page cannot replace itself.');
+  const [target] = await db.select({ id: lessons.id }).from(lessons).where(eq(lessons.id, p.replacedBy)).limit(1);
+  if (!target) throw new HttpError(400, 'bad_request', `replacedBy: there is no lesson with id "${p.replacedBy}". Use list_lessons.`);
+}
+
+/** writes the placement fields that are given; archiving stamps archived_at, restoring clears it */
+async function applyPlacement(db: Db, id: string, p: LessonPlacement): Promise<void> {
+  const set: Partial<typeof lessons.$inferInsert> = {};
+  if (p.section !== undefined) set.section = p.section;
+  if (p.order !== undefined) set.sortOrder = p.order;
+  if (p.pinned !== undefined) set.pinned = p.pinned;
+  if (p.group !== undefined) set.group = p.group;
+  if (p.replacedBy !== undefined) set.replacedBy = p.replacedBy;
+  if (p.archived !== undefined) { set.archived = p.archived; set.archivedAt = p.archived ? new Date() : null; }
+  if (Object.keys(set).length) await db.update(lessons).set(set).where(eq(lessons.id, id));
+}
+
+/** throws a zod error (with paths) when the lesson is not valid; placement fields may come with it */
 export async function saveLesson(db: Db, input: unknown, mode: 'create' | 'replace'): Promise<{ lesson: Lesson; created: boolean }> {
-  const lesson = Lesson.parse(input);
+  const { rest, placement } = splitPlacement(input);
+  const lesson = Lesson.parse(rest);
   const [existing] = await db.select({ id: lessons.id }).from(lessons).where(eq(lessons.id, lesson.id)).limit(1);
   if (existing && mode === 'create') throw new HttpError(409, 'exists', `A lesson with id "${lesson.id}" already exists. Use update_lesson to change it, or choose another id.`);
   if (!existing && mode === 'replace') throw new HttpError(404, 'not_found', `There is no lesson with id "${lesson.id}". Use create_lesson.`);
+  await checkPlacement(db, lesson.id, placement);
   if (existing) await db.update(lessons).set({ ...lessonColumns(lesson), updatedAt: new Date() }).where(eq(lessons.id, lesson.id));
   else await db.insert(lessons).values({ id: lesson.id, ...lessonColumns(lesson) });
+  await applyPlacement(db, lesson.id, placement);
   return { lesson, created: !existing };
 }
 
-/** top-level fields replace (null removes one); the id cannot change */
-export async function updateLesson(db: Db, id: string, changes: Record<string, unknown>): Promise<Lesson> {
+/**
+ * Top-level fields replace (null removes one); the id cannot change. Placement fields only move the page:
+ * like the star, they do not count as an update of the lesson (no "Updated" pill).
+ */
+export async function updateLesson(db: Db, id: string, changes: Record<string, unknown>): Promise<{ lesson: Lesson; placement: LessonView['placement'] }> {
   const [row] = await db.select().from(lessons).where(eq(lessons.id, id)).limit(1);
   if (!row) throw new HttpError(404, 'not_found', `There is no lesson with id "${id}". Use list_lessons to find it.`);
-  const next: Record<string, unknown> = { ...row.document };
-  for (const [k, v] of Object.entries(changes)) { if (k === 'id') continue; if (v === null) delete next[k]; else next[k] = v; }
-  return (await saveLesson(db, next, 'replace')).lesson;
+  const { rest, placement } = splitPlacement(changes);
+  const docChanges = Object.entries(rest as Record<string, unknown>).filter(([k]) => k !== 'id');
+  await checkPlacement(db, id, placement);
+  let lesson = row.document;
+  if (docChanges.length) {
+    const next: Record<string, unknown> = { ...row.document };
+    for (const [k, v] of docChanges) { if (v === null) delete next[k]; else next[k] = v; }
+    lesson = (await saveLesson(db, next, 'replace')).lesson;
+  }
+  await applyPlacement(db, id, placement);
+  const [after] = await db.select().from(lessons).where(eq(lessons.id, id)).limit(1);
+  return { lesson, placement: placementOf(after!) };
+}
+
+/** the Restore button on an archived page; false when there is no such lesson */
+export async function setLessonArchived(db: Db, id: string, archived: boolean): Promise<boolean> {
+  const done = await db.update(lessons).set({ archived, archivedAt: archived ? new Date() : null }).where(eq(lessons.id, id)).returning({ id: lessons.id });
+  return done.length > 0;
 }
 
 /** star or unstar a lesson; does not count as an update of the lesson (no "Updated" pill) */
@@ -54,7 +111,8 @@ export async function setLessonFavorite(db: Db, id: string, favorite: boolean): 
   return done.length > 0;
 }
 
-export async function listLessons(db: Db, f: { week?: string; day?: number; skill?: string; kind?: string; favorite?: boolean; folderId?: string } = {}): Promise<LessonSummary[]> {
+/** archived pages are left out unless includeArchived (the website asks for all of them and sorts them itself) */
+export async function listLessons(db: Db, f: { week?: string; day?: number; skill?: string; kind?: string; favorite?: boolean; folderId?: string; section?: string; includeArchived?: boolean } = {}): Promise<LessonSummary[]> {
   const rows = await db.select().from(lessons).orderBy(asc(lessons.day), asc(lessons.title));
   // the study date of each day comes from the plan (Phase 14: the Lessons page filters by it)
   const dates = new Map((await db.select({ day: planDays.day, date: planDays.date }).from(planDays)).map(d => [d.day, d.date] as const));
@@ -62,6 +120,7 @@ export async function listLessons(db: Db, f: { week?: string; day?: number; skil
   return rows.filter(r => (f.week === undefined || r.week?.toLowerCase() === f.week.toLowerCase()) && (f.day === undefined || r.day === f.day)
     && (f.skill === undefined || r.skill === f.skill) && (f.kind === undefined || r.kind === f.kind)
     && (f.favorite === undefined || r.favorite === f.favorite)
+    && (f.section === undefined || r.section === f.section) && (f.includeArchived === true || !r.archived)
     && (f.folderId === undefined || (folders.get(r.id) ?? []).includes(f.folderId))).map(r => lessonSummary(r, dates, folders));
 }
 
@@ -74,6 +133,8 @@ export async function getLesson(db: Db, id: string): Promise<LessonView | null> 
   const setRows = setIds.length ? await db.select({ id: vocabSets.id, theme: vocabSets.theme, number: vocabSets.number }).from(vocabSets).where(inArray(vocabSets.id, setIds)) : [];
   return {
     lesson: row.document, updatedAt: row.updatedAt.toISOString(), favorite: row.favorite, folders: (await folderIdsByLesson(db)).get(row.id) ?? [],
+    placement: placementOf(row),
+    replacedByTitle: row.replacedBy ? (await db.select({ title: lessons.title }).from(lessons).where(eq(lessons.id, row.replacedBy)).limit(1))[0]?.title ?? null : null,
     tests: testIds.map(i => testRows.find(t => t.id === i)).filter(t => !!t),
     vocabularySets: setIds.map(i => setRows.find(s => s.id === i)).filter(s => !!s)
   };

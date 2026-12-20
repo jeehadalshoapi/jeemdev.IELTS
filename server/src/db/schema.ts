@@ -1,4 +1,4 @@
-import type { AnswerKey, Feedback, Lesson, MasteryAttempt, MasteryStatus, MistakeCategory, PassRule, PlanBlock, TestContent, VocabWordRow } from '@ielts/shared';
+import type { AnswerKey, ExamInfo, Feedback, Lesson, LessonPlace, MasteryAttempt, MasteryStatus, MistakeCategory, PassRule, PlanBlock, TestContent, VocabWordRow } from '@ielts/shared';
 import { sql } from 'drizzle-orm';
 import { boolean, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
@@ -168,6 +168,14 @@ export const lessons = pgTable('lessons', {
   /** starred by the owner on the Lessons page (Phase 15); not part of the document, so Claude's rewrites keep it */
   favorite: boolean('favorite').notNull().default(false),
   favoritedAt: timestamp('favorited_at', { withTimezone: true }),
+  /* where the page sits on the Lessons page (Phase 17); outside the document like the star */
+  section: text('section').$type<LessonPlace>(),
+  sortOrder: integer('sort_order'),
+  pinned: boolean('pinned').notNull().default(false),
+  group: text('lesson_group'),
+  archived: boolean('archived').notNull().default(false),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  replacedBy: text('replaced_by'),
   ...timestamps
 }, t => [
   index('lessons_day_idx').on(t.day)
@@ -263,3 +271,10 @@ export const masterySteps = pgTable('mastery_steps', {
 }, t => [
   index('mastery_steps_ladder_idx').on(t.ladder, t.order)
 ]);
+
+/* ---------- the exam (Phase 17): one row (id 1) with the test date, target bands and current level ---------- */
+export const examSettings = pgTable('exam_settings', {
+  id: integer('id').primaryKey(),
+  data: jsonb('data').$type<Omit<ExamInfo, 'updatedAt'>>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+});

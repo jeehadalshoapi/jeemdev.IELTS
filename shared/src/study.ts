@@ -60,6 +60,85 @@ export interface LessonSummary {
   favorite: boolean;
   /** ids of the owner's folders this page is in (Phase 16) */
   folders: string[];
+  /** where the page sits on the Lessons page (Phase 17): see LessonPlacement */
+  section: LessonPlace | null;
+  order: number | null;
+  pinned: boolean;
+  group: string | null;
+  archived: boolean;
+  archivedAt: string | null;
+  replacedBy: string | null;
+}
+
+/* ---------------------------------------------------------------- lesson places (Phase 17) */
+
+/** the blocks of the Lessons page, top to bottom; "hidden" pages are not shown (rules written for Claude) */
+export const LESSON_PLACES = ['start', 'guides', 'workshop', 'reviews', 'progress', 'history', 'hidden'] as const;
+export type LessonPlace = (typeof LESSON_PLACES)[number];
+export const LESSON_PLACE_TITLES: Record<LessonPlace, string> = {
+  start: 'Start here', guides: 'Review guides', workshop: 'Writing Workshop', reviews: 'Test reviews',
+  progress: 'My progress', history: 'Course history', hidden: 'Hidden'
+};
+/** the placement fields; kept outside the lesson document, so rewriting a lesson keeps them */
+export const PLACEMENT_KEYS = ['section', 'order', 'pinned', 'group', 'archived', 'replacedBy'] as const;
+export const LessonPlacement = z.strictObject({
+  section: z.enum(LESSON_PLACES, { error: `must be one of: ${LESSON_PLACES.join(', ')}` }).optional(),
+  /** manual order inside the section (1 = first); null = no manual order */
+  order: z.number({ error: 'must be a whole number, e.g. 1' }).int().min(0).max(9999).nullable().optional(),
+  /** pinned pages are shown first on the Lessons page and linked from the dashboard */
+  pinned: z.boolean({ error: 'must be true or false' }).optional(),
+  /** a sub-heading inside the section, e.g. "Foundation (Days 1–15)"; null removes it */
+  group: Text.trim().min(1, { error: 'must not be empty (use null to remove)' }).max(80).nullable().optional(),
+  /** archived pages leave the Lessons page (still readable, and restorable) */
+  archived: z.boolean({ error: 'must be true or false' }).optional(),
+  /** the page that replaces an archived one (its banner links there); null removes it */
+  replacedBy: Slug.nullable().optional()
+});
+export type LessonPlacement = z.output<typeof LessonPlacement>;
+
+/** PUT /api/lessons/:id/archive — the Restore button sends { archived: false } */
+export const LessonArchiveBody = z.strictObject({ archived: z.boolean() });
+
+/* ---------------------------------------------------------------- the exam (Phase 17): date, targets, current level */
+
+export const EXAM_SKILLS = ['listening', 'reading', 'writing', 'speaking'] as const;
+export type ExamSkill = (typeof EXAM_SKILLS)[number];
+const ExamBand = z.number({ error: 'must be a band such as 6.5' }).min(0).max(9).multipleOf(0.5, { error: 'must be a whole or half band' });
+export const ExamLevel = z.strictObject({
+  band: ExamBand,
+  /** the date of the result this band comes from */
+  date: IsoDate,
+  /** where it comes from, e.g. "Cambridge 18 Test 2" */
+  source: Text.trim().max(120).optional()
+});
+export const ExamInput = z.strictObject({
+  /** e.g. "IELTS Academic"; null removes it */
+  name: Text.trim().min(1).max(80).nullable().optional(),
+  testDate: IsoDate.nullable().optional(),
+  /** target bands: overall and any skill; null removes one */
+  targets: z.strictObject({
+    overall: ExamBand.nullable().optional(),
+    listening: ExamBand.nullable().optional(),
+    reading: ExamBand.nullable().optional(),
+    writing: ExamBand.nullable().optional(),
+    speaking: ExamBand.nullable().optional()
+  }).optional(),
+  /** the current band per skill (latest real result); null removes one */
+  level: z.strictObject({
+    listening: ExamLevel.nullable().optional(),
+    reading: ExamLevel.nullable().optional(),
+    writing: ExamLevel.nullable().optional(),
+    speaking: ExamLevel.nullable().optional()
+  }).optional()
+});
+export type ExamInput = z.input<typeof ExamInput>;
+export interface ExamLevelRow { band: number; date: string; source?: string }
+export interface ExamInfo {
+  name: string | null;
+  testDate: string | null;
+  targets: Partial<Record<'overall' | ExamSkill, number>>;
+  level: Partial<Record<ExamSkill, ExamLevelRow>>;
+  updatedAt: string | null;
 }
 /* ---------------------------------------------------------------- lesson folders (Phase 16) */
 
@@ -84,6 +163,9 @@ export interface LessonView {
   updatedAt: string;
   favorite: boolean;
   folders: string[];
+  placement: Omit<LessonSummary, 'id' | 'title' | 'day' | 'week' | 'skill' | 'kind' | 'summary' | 'updatedAt' | 'createdAt' | 'date' | 'favorite' | 'folders'>;
+  /** the title of the page in placement.replacedBy, when it exists */
+  replacedByTitle: string | null;
   tests: Array<{ id: string; title: string; skill: string; status: string }>;
   vocabularySets: Array<{ id: string; theme: string; number: number | null }>;
 }

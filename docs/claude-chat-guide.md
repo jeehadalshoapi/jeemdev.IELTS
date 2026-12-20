@@ -32,6 +32,27 @@ Each plan day (`set_plan`) has its blocks in this order, each with a `section`:
 
 Test `kind`: homework = the `main` section, practice = `mastery` and `review`, full_mock = full tests. Only homework gets a `dueDate` (the plan day's date). Mastery tests have no due date, because they repeat until passed.
 
+### Where a page goes on the Lessons page
+
+Every page has a `section` (required by `create_lesson`; change it with `update_lesson`). Top to bottom:
+
+| `section` | Block | What goes there |
+|---|---|---|
+| `start` | Start here | `start-here` only, with `pinned: true` (also linked from the dashboard). Keep it up to date |
+| `guides` | Review guides | `ref-guide-*`, with `order` 1–9 |
+| `workshop` | Writing Workshop | the method page and one page per workshop question |
+| `reviews` | Test reviews | one page per marked full mock (newest first by itself) |
+| `progress` | My progress | `ref-progress-history` |
+| `history` | Course history (folded) | old day lessons, with a `group` such as `Foundation (Days 1–15)` |
+| `hidden` | not shown | rules written for Claude (`ref-site-organization`, `ref-test-standard`) |
+
+- **Replace, don't duplicate.** When a page is out of date or a copy, first merge anything useful from it into its replacement, then archive it: `update_lesson { id, changes: { archived: true, replacedBy: "<new id>" } }`. It leaves the Lessons page, stays readable with a "Replaced by" banner, and I can restore it. `list_lessons` leaves archived pages out (`includeArchived: true` shows them).
+- Moving a page (`section`, `order`, `pinned`, `group`, `archived`) does not mark it "Updated".
+
+### The exam (dashboard)
+
+`set_exam` holds the test name and date (the dashboard countdown), the target bands, and my **current level** per skill. After every marked full test or mock, update `level` for that skill (`{ band, date, source }`). Don't use drills or single paragraphs for it.
+
 ## 3. Mastery ladders (the site does the counting)
 
 Create the steps with `upsert_mastery_step` (several at once with `steps: [...]`). Step ids:

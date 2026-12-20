@@ -2,7 +2,7 @@
  * Connector tools for lessons, the vocabulary bank and the mistakes log (Phase 8, ielts-site-spec.md items 1–3).
  * Objects are taken as plain JSON and checked with the shared zod schemas, so a refusal lists every problem with its path.
  */
-import { FOLDER_COLORS, LESSON_KINDS, LESSON_SKILLS, MISTAKE_CATEGORIES, MistakeInput, WORD_STATUSES } from '@ielts/shared';
+import { LESSON_KINDS, LESSON_PLACE_TITLES, LESSON_PLACES, LESSON_SKILLS, MISTAKE_CATEGORIES, MistakeInput, WORD_STATUSES } from '@ielts/shared';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Db } from '../db/client';
@@ -10,7 +10,7 @@ import {
   addMistakes, getLesson, getVocabSet, listLessons, listMistakes, listVocabSets, recordVocabResult, saveLesson, updateLesson,
   updateMistake, updateWord, upsertVocabSet
 } from '../study/store';
-import { fileLessons, folderNames, listFolders } from '../study/folders';
+import { getExam, setExam } from '../study/exam';
 import { fail, logged, ok } from './common';
 
 const Obj = (what: string) => z.record(z.string(), z.unknown(), { error: `must be the ${what} as a JSON object` });
@@ -18,7 +18,9 @@ const SlugArg = (what: string) => z.string().min(1).max(80).describe(what);
 const RO = { readOnlyHint: true, openWorldHint: false } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
 
-const LESSON_FORMAT = 'Lesson: { id: "day23-band-6-7-8", title, day?: 23, week?: "writing", skill?: reading|listening|writing|speaking|vocabulary|general, kind: "lesson" | "reference" (permanent pages: methods, rules, phrase banks), summary?: one line for the list, sections: [ { heading?, markdown? ("**bold**", "*italic*", "- " bullets, "1. " steps, "# " sub-heading), table?: { header: [..], rows: [[..]] }, examples?: [{ label?, text, notes?: [..] }], tip?: "highlighted box text" } ], relatedTestIds?: [test uuids], vocabularySetIds?: ["set-3"] }.';
+const PLACES = `section: ${LESSON_PLACES.map(p => `"${p}"`).join(' | ')} (the Lessons page blocks, top to bottom: ${LESSON_PLACES.map(p => `${p} = ${LESSON_PLACE_TITLES[p]}`).join(', ')}; hidden = not shown on the page, e.g. rules written for Claude)`;
+const PLACEMENT_FORMAT = `Where the page sits: ${PLACES}, order?: 1 (manual order inside the section; null removes it), pinned?: true (shown first on the Lessons page and linked from the dashboard, e.g. "Start here"), group?: "Foundation (Days 1–15)" (a sub-heading inside the section; null removes it).`;
+const LESSON_FORMAT = `Lesson: { id: "day23-band-6-7-8", title, ${PLACES.replace(' (the Lessons', ' — required for a new page (the Lessons')}, order?, pinned?, group?, day?: 23, week?: "writing", skill?: reading|listening|writing|speaking|vocabulary|general, kind: "lesson" | "reference" (permanent pages: methods, rules, phrase banks), summary?: one line for the list, sections: [ { heading?, markdown? ("**bold**", "*italic*", "- " bullets, "1. " steps, "# " sub-heading), table?: { header: [..], rows: [[..]] }, examples?: [{ label?, text, notes?: [..] }], tip?: "highlighted box text" } ], relatedTestIds?: [test uuids], vocabularySetIds?: ["set-3"] }.`;
 const SET_FORMAT = 'Set: { id: "set-3", number?: 3, theme: "Good and bad effects", studyDay?: 23, words: [ { word, pos?: "v", arabic?, meaning?, opposite?, trap?: "mitigate risks/effects; alleviate pain/poverty", example?, status?: new|learning|learned|weak, timesMissed? } ] }.';
 
 export function registerStudyTools(server: McpServer, db: Db, origin: string): void {
@@ -29,83 +31,80 @@ export function registerStudyTools(server: McpServer, db: Db, origin: string): v
   const CreateLessonArgs = z.object({ lesson: Obj('lesson').describe(LESSON_FORMAT) });
   server.registerTool('create_lesson', {
     title: 'Create a lesson',
-    description: `Save a new lesson or reference page on the student's Lessons page (grouped by week and day, searchable). ${LESSON_FORMAT} Fails if the id exists (use update_lesson).`,
+    description: `Save a new lesson or reference page on the student's Lessons page, in one of its sections (searchable). ${LESSON_FORMAT} Fails if the id exists (use update_lesson).`,
     inputSchema: CreateLessonArgs,
     annotations: WRITE
   }, logged('create_lesson', async (a: z.infer<typeof CreateLessonArgs>) => {
+    // every new page needs a place on the Lessons page (old pages without one show under "Not sorted yet")
+    if (a.lesson.section === undefined || a.lesson.section === null) return fail(`lesson.section is required: ${PLACES}.`);
     const { lesson } = await saveLesson(db, a.lesson, 'create');
     return ok({ saved: true, id: lesson.id, url: lessonUrl(lesson.id), sections: lesson.sections.length });
   }));
 
   const UpdateLessonArgs = z.object({
     id: SlugArg('the lesson id'),
-    changes: Obj('changes').describe('top-level fields to replace, e.g. { "sections": [...] } (the whole array) or { "summary": "…" }; null removes a field')
+    changes: Obj('changes').describe('top-level fields to replace, e.g. { "sections": [...] } (the whole array), { "summary": "…" } or { "section": "guides", "order": 2 }; null removes a field. To archive: { "archived": true, "replacedBy": "<id of the page that replaces it>" }; to restore: { "archived": false }.')
   });
   server.registerTool('update_lesson', {
     title: 'Update a lesson',
-    description: 'Change an existing lesson: each top-level field given replaces the old one (sections is replaced as a whole — get_lesson first to edit one section).',
+    description: `Change an existing lesson: each top-level field given replaces the old one (sections is replaced as a whole — get_lesson first to edit one section). ${PLACEMENT_FORMAT} Archive a page that is out of date or a duplicate with archived: true + replacedBy (first merge anything useful from it into its replacement): it leaves the Lessons page, stays readable with a "Replaced by" banner, and can be restored. Moving or archiving a page does not mark it "Updated".`,
     inputSchema: UpdateLessonArgs,
     annotations: { ...WRITE, idempotentHint: true }
   }, logged('update_lesson', async (a: z.infer<typeof UpdateLessonArgs>) => {
-    const lesson = await updateLesson(db, a.id, a.changes);
-    return ok({ saved: true, id: lesson.id, url: lessonUrl(lesson.id) });
+    const { lesson, placement } = await updateLesson(db, a.id, a.changes);
+    return ok({ saved: true, id: lesson.id, url: lessonUrl(lesson.id), ...placement });
   }));
 
   const LessonIdArgs = z.object({ id: SlugArg('the lesson id') });
   server.registerTool('get_lesson', {
     title: 'Get a lesson',
-    description: 'One lesson in full (the same JSON you would send to create_lesson), with its linked tests and vocabulary sets.',
+    description: 'One lesson in full (the same JSON you would send to create_lesson), where it sits on the Lessons page (placement: section, order, pinned, group, archived, replacedBy), and its linked tests and vocabulary sets.',
     inputSchema: LessonIdArgs,
     annotations: RO
   }, logged('get_lesson', async (a: z.infer<typeof LessonIdArgs>) => {
     const v = await getLesson(db, a.id);
     if (!v) return fail(`There is no lesson with id "${a.id}". Use list_lessons.`);
-    const names = await folderNames(db);
-    return ok({ ...v, folders: v.folders.map(f => names.get(f) ?? f), url: lessonUrl(a.id) });
+    const { folders: _, ...view } = v;
+    return ok({ ...view, url: lessonUrl(a.id) });
   }));
 
   const ListLessonsArgs = z.object({
     week: z.string().optional(), day: z.number().int().optional(),
     skill: z.enum(LESSON_SKILLS).optional(), kind: z.enum(LESSON_KINDS).optional(),
+    section: z.enum(LESSON_PLACES).optional().describe('only the pages in this section of the Lessons page'),
     favorite: z.boolean().optional().describe('true = only the pages the student starred on the Lessons page'),
-    folder: z.string().min(1).max(80).optional().describe('only the pages in this folder of the student (name, any letter case)')
+    includeArchived: z.boolean().optional().describe('true = archived pages too (left out by default)')
   });
   server.registerTool('list_lessons', {
     title: 'List lessons',
-    description: 'Lessons and reference pages (id, title, day, week, skill, kind, summary, date = the plan date of its day, favorite = starred by the student, folders = the names of the folders of the student it is in), ordered by day, plus the list of folders.',
+    description: 'Lessons and reference pages (id, title, day, week, skill, kind, summary, date = the plan date of its day, favorite = starred by the student, and where it sits: section, order, pinned, group, archived, replacedBy), ordered by day. Archived pages are left out unless includeArchived. A page with section null is not sorted yet: give it one with update_lesson.',
     inputSchema: ListLessonsArgs,
     annotations: RO
-  }, logged('list_lessons', async ({ folder, ...a }: z.infer<typeof ListLessonsArgs>) => {
-    const folders = await listFolders(db);
-    let folderId: string | undefined;
-    if (folder !== undefined) {
-      folderId = folders.find(f => f.name.toLowerCase() === folder.trim().toLowerCase())?.id;
-      if (!folderId) return fail(`There is no folder called "${folder}". Folders: ${folders.map(f => f.name).join(', ') || 'none yet'}.`);
-    }
-    const names = new Map(folders.map(f => [f.id, f.name]));
-    const lessons = (await listLessons(db, { ...a, ...(folderId ? { folderId } : {}) })).map(l => ({ ...l, folders: l.folders.map(f => names.get(f) ?? f) }));
-    return ok({ lessons, folders: folders.map(f => ({ name: f.name, color: f.color, lessons: f.count })) });
+  }, logged('list_lessons', async (a: z.infer<typeof ListLessonsArgs>) => {
+    const lessons = (await listLessons(db, a)).map(({ folders: _, ...l }) => l);
+    return ok({ lessons, count: lessons.length });
   }));
 
-  const AddToFolderArgs = z.object({
-    folder: z.string().trim().min(1).max(40).describe('the folder name; created when the student has no folder with that name (any letter case)'),
-    lessonIds: z.array(SlugArg('a lesson id')).min(1).max(200).describe('lesson / reference page ids from list_lessons'),
-    remove: z.boolean().optional().describe('true = take these pages out of the folder instead (the pages themselves stay)'),
-    color: z.enum(FOLDER_COLORS).optional().describe('the folder colour on the Lessons page')
+  /* ---------- the exam (Phase 17) ---------- */
+  server.registerTool('get_exam', {
+    title: 'Get the exam details',
+    description: 'The real exam: name, test date, target bands (overall and per skill) and the current band per skill (with the date and source of that result). The dashboard shows the countdown and these numbers.',
+    inputSchema: z.object({}),
+    annotations: RO
+  }, logged('get_exam', async () => ok(await getExam(db))));
+
+  const SetExamArgs = z.object({
+    name: z.string().nullable().optional().describe('e.g. "IELTS Academic"'),
+    testDate: z.string().nullable().optional().describe('the test date, YYYY-MM-DD'),
+    targets: Obj('targets').optional().describe('{ overall?: 6.5, listening?, reading?, writing?: 6, speaking? } (null removes one)'),
+    level: Obj('level').optional().describe('the current band per skill from the latest REAL result (a full test or a marked mock, not a drill): { reading?: { band: 6.5, date: "2026-12-26", source?: "Cambridge 18 Test 2" }, listening?, writing?, speaking? } (null removes one)')
   });
-  server.registerTool('add_to_folder', {
-    title: 'Put lessons in a folder',
-    description: 'Files lessons and reference pages into one of the folders of the student on the Lessons page (a page can be in several folders). Creates the folder if it does not exist. Use the folder names the student already has (list_lessons); only make a new folder when the student asks for it. With remove: true, takes pages out of the folder.',
-    inputSchema: AddToFolderArgs,
-    annotations: WRITE
-  }, logged('add_to_folder', async (a: z.infer<typeof AddToFolderArgs>) => {
-    const r = await fileLessons(db, { folder: a.folder, lessonIds: a.lessonIds, ...(a.remove ? { remove: true } : {}), ...(a.color ? { color: a.color } : {}) });
-    return ok({
-      folder: { name: r.folder.name, color: r.folder.color, lessons: r.folder.count }, created: r.created,
-      [a.remove ? 'removed' : 'added']: r.changed,
-      ...(r.unknownLessons.length ? { warning: `No lesson with these ids: ${r.unknownLessons.join(', ')}. Use list_lessons.` } : {})
-    });
-  }));
+  server.registerTool('set_exam', {
+    title: 'Set the exam details',
+    description: 'Changes the exam details shown on the dashboard: only the fields given change (targets and level per skill; null removes one). Update level after every marked full test or mock, so the dashboard shows the current band per skill.',
+    inputSchema: SetExamArgs,
+    annotations: { ...WRITE, idempotentHint: true }
+  }, logged('set_exam', async (a: z.infer<typeof SetExamArgs>) => ok({ saved: true, ...(await setExam(db, a)) })));
 
   /* ---------- vocabulary ---------- */
   const UpsertSetArgs = z.object({ set: Obj('vocabulary set').describe(SET_FORMAT) });

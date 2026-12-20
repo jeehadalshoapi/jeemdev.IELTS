@@ -344,7 +344,7 @@ describe('study tools (Phase 8): lessons, vocabulary, mistakes log', () => {
   beforeAll(async () => { token = (await connect()).access; });
 
   const LESSON = {
-    id: 'day23-band-6-7-8', day: 23, week: 'writing', title: 'What separates band 6, 7 and 8', skill: 'writing', summary: 'One line',
+    id: 'day23-band-6-7-8', section: 'history', group: 'Writing week', day: 23, week: 'writing', title: 'What separates band 6, 7 and 8', skill: 'writing', summary: 'One line',
     sections: [
       { heading: 'The one-line difference', markdown: 'Band 7 **answers the exact question**.' },
       { heading: 'Band descriptors', table: { header: ['', 'Band 6', 'Band 7'], rows: [['Task Response', 'relevant', 'clear position']] } },
@@ -360,7 +360,12 @@ describe('study tools (Phase 8): lessons, vocabulary, mistakes log', () => {
     expect(c.data).toMatchObject({ saved: true, id: LESSON.id, sections: 4 });
     expect(c.data.url).toContain('#/lesson/day23-band-6-7-8');
     expect((await callTool(token, 'create_lesson', { lesson: LESSON })).text).toContain('already exists');
-    const bad = await callTool(token, 'create_lesson', { lesson: { id: 'bad id!', title: '', sections: [{}], kind: 'other' } });
+    // a new page needs a section of the Lessons page (Phase 17)
+    const { section: _s, ...noSection } = LESSON;
+    const missing = await callTool(token, 'create_lesson', { lesson: { ...noSection, id: 'no-section' } });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('lesson.section is required');
+    const bad = await callTool(token, 'create_lesson', { lesson: { id: 'bad id!', title: '', sections: [{}], kind: 'other', section: 'guides' } });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain('- id:');
     expect(bad.text).toContain('- sections[0]:');
@@ -372,7 +377,7 @@ describe('study tools (Phase 8): lessons, vocabulary, mistakes log', () => {
     expect(g.data.lesson).toMatchObject({ summary: 'Better line', kind: 'lesson' });
     expect(g.data.lesson.week).toBeUndefined();
     expect(g.data.tests[0]).toMatchObject({ id: SAMPLE_TEST_ID });
-    await callTool(token, 'create_lesson', { lesson: { id: 'tfng-rules', kind: 'reference', title: 'T/F/NG rules', skill: 'reading', sections: [{ markdown: 'NOT GIVEN = no information.' }] } });
+    await callTool(token, 'create_lesson', { lesson: { id: 'tfng-rules', section: 'guides', order: 3, kind: 'reference', title: 'T/F/NG rules', skill: 'reading', sections: [{ markdown: 'NOT GIVEN = no information.' }] } });
     expect((await callTool(token, 'list_lessons', { kind: 'reference' })).data.lessons.map((l: { id: string }) => l.id)).toEqual(['tfng-rules']);
     expect((await callTool(token, 'list_lessons', { day: 23 })).data.lessons).toHaveLength(1);
 
@@ -381,19 +386,64 @@ describe('study tools (Phase 8): lessons, vocabulary, mistakes log', () => {
     expect((await me.get('/api/lessons/nope')).status).toBe(404);
   });
 
-  it('folders: add_to_folder creates the folder by name, list_lessons and get_lesson show folder names and filter by folder', async () => {
-    const add = await callTool(token, 'add_to_folder', { folder: 'Writing method', lessonIds: [LESSON.id, 'ghost'], color: 'teal' });
-    expect(add.isError).toBe(false);
-    expect(add.data).toMatchObject({ created: true, added: [LESSON.id], folder: { name: 'Writing method', color: 'teal', lessons: 1 } });
-    expect(add.data.warning).toContain('ghost');
-    const inFolder = await callTool(token, 'list_lessons', { folder: 'writing METHOD' });
-    expect(inFolder.data.lessons.map((l: { id: string }) => l.id)).toEqual([LESSON.id]);
-    expect(inFolder.data.lessons[0].folders).toEqual(['Writing method']);
-    expect(inFolder.data.folders).toEqual([{ name: 'Writing method', color: 'teal', lessons: 1 }]);
-    expect((await callTool(token, 'get_lesson', { id: LESSON.id })).data.folders).toEqual(['Writing method']);
-    expect((await callTool(token, 'list_lessons', { folder: 'Nope' })).text).toContain('Folders: Writing method');
-    const out = await callTool(token, 'add_to_folder', { folder: 'Writing method', lessonIds: [LESSON.id], remove: true });
-    expect(out.data.removed).toEqual([LESSON.id]);
+  it('sections and archive (Phase 17): move a page, archive it with replacedBy, list leaves it out, restore', async () => {
+    const before = (await callTool(token, 'get_lesson', { id: LESSON.id })).data;
+    expect(before.placement).toMatchObject({ section: 'history', group: 'Writing week', pinned: false, archived: false, order: null });
+    expect(before.folders).toBeUndefined();
+
+    // moving a page does not mark it "Updated" (only the document changes do)
+    const [old] = (await callTool(token, 'list_lessons', { section: 'guides' })).data.lessons;
+    const moved = await callTool(token, 'update_lesson', { id: 'tfng-rules', changes: { section: 'guides', order: 2, pinned: true } });
+    expect(moved.data).toMatchObject({ saved: true, section: 'guides', order: 2, pinned: true });
+    const [listed] = (await callTool(token, 'list_lessons', { section: 'guides' })).data.lessons;
+    expect(listed).toMatchObject({ id: 'tfng-rules', order: 2, pinned: true, updatedAt: old.updatedAt });
+    expect(listed.folders).toBeUndefined();
+
+    expect((await callTool(token, 'update_lesson', { id: LESSON.id, changes: { section: 'attic' } })).text).toContain('- section:');
+    expect((await callTool(token, 'update_lesson', { id: LESSON.id, changes: { archived: true, replacedBy: 'ghost' } })).text).toContain('no lesson with id "ghost"');
+    expect((await callTool(token, 'update_lesson', { id: LESSON.id, changes: { replacedBy: LESSON.id } })).text).toContain('cannot replace itself');
+    // the refused change saved nothing
+    expect((await callTool(token, 'get_lesson', { id: LESSON.id })).data.placement.archived).toBe(false);
+
+    const arch = await callTool(token, 'update_lesson', { id: LESSON.id, changes: { archived: true, replacedBy: 'tfng-rules', summary: 'Merged into the guide' } });
+    expect(arch.data).toMatchObject({ archived: true, replacedBy: 'tfng-rules' });
+    expect(arch.data.archivedAt).toBeTruthy();
+    expect((await callTool(token, 'list_lessons', {})).data.lessons.map((l: { id: string }) => l.id)).toEqual(['tfng-rules']);
+    expect((await callTool(token, 'list_lessons', { includeArchived: true })).data.count).toBe(2);
+    const g = (await callTool(token, 'get_lesson', { id: LESSON.id })).data;
+    expect(g).toMatchObject({ replacedByTitle: 'T/F/NG rules', lesson: { summary: 'Merged into the guide' } });
+
+    // the website keeps archived pages (behind "Show archive") and its Restore button brings them back
+    const site = await json<Array<{ id: string; archived: boolean; section: string | null }>>(await me.get('/api/lessons'));
+    expect(site.find(l => l.id === LESSON.id)).toMatchObject({ archived: true, section: 'history' });
+    expect((await me.request('PUT', `/api/lessons/${LESSON.id}/archive`, { archived: 'no' })).status).toBe(400);
+    expect((await me.request('PUT', '/api/lessons/nope/archive', { archived: false })).status).toBe(404);
+    expect((await me.request('PUT', `/api/lessons/${LESSON.id}/archive`, { archived: false })).status).toBe(200);
+    const back = (await callTool(token, 'get_lesson', { id: LESSON.id })).data.placement;
+    expect(back).toMatchObject({ archived: false, archivedAt: null, replacedBy: 'tfng-rules' });
+
+    // a rewrite of the lesson keeps where it sits (like the star)
+    await callTool(token, 'update_lesson', { id: 'tfng-rules', changes: { sections: [{ markdown: 'NG = no information.' }] } });
+    expect((await callTool(token, 'get_lesson', { id: 'tfng-rules' })).data.placement).toMatchObject({ section: 'guides', order: 2, pinned: true });
+  });
+
+  it('exam (Phase 17): get_exam starts empty, set_exam merges per field and per skill, null removes, bad values refused', async () => {
+    expect((await callTool(token, 'get_exam', {})).data).toMatchObject({ name: null, testDate: null, targets: {}, level: {}, updatedAt: null });
+    const s1 = await callTool(token, 'set_exam', { name: 'IELTS Academic', testDate: '2027-01-23', targets: { overall: 6.5, writing: 6 },
+      level: { reading: { band: 6.5, date: '2026-11-16', source: 'Full test 2' }, writing: { band: 5.5, date: '2026-12-11' } } });
+    expect(s1.isError).toBe(false);
+    const s2 = await callTool(token, 'set_exam', { targets: { writing: null, speaking: 6.5 }, level: { writing: { band: 6, date: '2026-12-27' } } });
+    expect(s2.data).toMatchObject({ name: 'IELTS Academic', testDate: '2027-01-23', targets: { overall: 6.5, speaking: 6.5 },
+      level: { reading: { band: 6.5, source: 'Full test 2' }, writing: { band: 6, date: '2026-12-27' } } });
+    expect(s2.data.targets.writing).toBeUndefined();
+    const bad = await callTool(token, 'set_exam', { testDate: '23 Jan', targets: { overall: 6.3 }, level: { maths: { band: 5, date: '2026-01-01' } } });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain('- testDate:');
+    expect(bad.text).toContain('- targets.overall:');
+    expect(bad.text).toContain('- level:');
+    const site = await json<{ testDate: string; level: Record<string, unknown> }>(await me.get('/api/exam'));
+    expect(site.testDate).toBe('2027-01-23');
+    expect(Object.keys(site.level).sort()).toEqual(['reading', 'writing']);
   });
 
   it('vocabulary: save a set, keep word statuses when it is replaced, record a self-test (weak words), update a word', async () => {
@@ -560,11 +610,13 @@ describe('plan and picture tools (Phase 10)', () => {
     expect((await callTool(token, 'get_mastery_step', { id: 'nope' })).text).toContain('no mastery step');
     expect((await callTool(token, 'update_mastery_step', { id: 'w2-body' })).isError).toBe(true);
   });
-  it('mastery: 32 tools (31 + add_to_folder); a new step counts attempts submitted before it existed; update with "changes"', async () => {
+  it('mastery: 33 tools (32 − add_to_folder + get_exam, set_exam); a new step counts attempts submitted before it existed; update with "changes"', async () => {
     const list = await rpc(token, 'tools/list');
     const names = ((list.body.result as { tools: Array<{ name: string }> }).tools).map(t => t.name);
     expect(names).toEqual(expect.arrayContaining(['upsert_mastery_step', 'list_mastery', 'get_mastery_step', 'update_mastery_step']));
-    expect(names).toHaveLength(32);
+    expect(names).toEqual(expect.arrayContaining(['get_exam', 'set_exam']));
+    expect(names).not.toContain('add_to_folder');
+    expect(names).toHaveLength(33);
 
     const t = await callTool(token, 'create_test', { test: { ...exampleTestForType('tfng'), title: 'R1 early', masteryStepId: 'r1-word-box' } });
     expect(t.data.warnings.join(' ')).toContain('no mastery step "r1-word-box"');
