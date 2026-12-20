@@ -9,13 +9,14 @@ import { z } from 'zod';
 import { buildHistory } from '../attempts/history';
 import { rescoreTestAttempts } from '../attempts/service';
 import type { Db } from '../db/client';
-import { attempts } from '../db/schema';
+import { attempts, tests } from '../db/schema';
 import { prepareImport } from '../import/service';
 import { createTest, getTest, listTests, replaceTest, setTestStatus } from '../tests/repository';
 import { attemptDetail, latestSubmittedAttemptId, listAttemptLines } from './attempts';
 import { fail, logged, ok } from './common';
 import { registerPlanTools } from './plan-tools';
 import { registerStudyTools } from './study-tools';
+import { registerWorkshopTools } from './workshop-tools';
 import type { FileStore } from '../files/store';
 import { logFeedbackMistakes } from '../study/feedback-log';
 import { getStep, recordMasteryAttempt } from '../study/mastery';
@@ -234,7 +235,7 @@ export function buildMcpServer(db: Db, origin: string, fileStore?: FileStore): M
   const FeedbackArgs = z.object({ attemptId: AttemptId, feedback: Feedback });
   server.registerTool('save_feedback', {
     title: 'Save feedback',
-    description: 'Save your marking of a submitted attempt. It shows on the student\'s results page, and the attempt becomes "marked". Saving again replaces the earlier feedback. A mistake with "addToLog": true, "yourAnswer", "correct" and a category (spelling, grammar, capitals, word choice, collocation, reading trap) is also filed in the mistakes log ("rule", or else the explanation, becomes its rule); saving again does not count it twice. criteria keys: Writing TR (or TA for Task 1), CC, LR, GRA; Speaking FC, LR, GRA, P. Bands are whole or half numbers.',
+    description: 'Save your marking of a submitted attempt. It shows on the student\'s results page, and the attempt becomes "marked". Saving again replaces the earlier feedback. A mistake with "addToLog": true, "yourAnswer", "correct" and a category (spelling, grammar, capitals, word choice, collocation, reading trap) is also filed in the mistakes log ("rule", or else the explanation, becomes its rule); saving again does not count it twice. criteria keys: Writing TR (or TA for Task 1), CC, LR, GRA; Speaking FC, LR, GRA, P. Bands are whole or half numbers. Writing Workshop step (a test linked to a step with passRule { claude: true }): give passed: true / false against the step\'s pass rule; a passed step opens the next one.',
     inputSchema: FeedbackArgs,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }
   }, logged('save_feedback', async (a: z.infer<typeof FeedbackArgs>) => {
@@ -252,11 +253,16 @@ export function buildMcpServer(db: Db, origin: string, fileStore?: FileStore): M
       .where(and(eq(attempts.id, a.attemptId), inArray(attempts.status, ['submitted', 'marked'])));
     const log = await logFeedbackMistakes(db, a.attemptId, (detail as { test?: { title?: string } }).test?.title ?? '', a.feedback.mistakes, now);
     const mastery = await recordMasteryAttempt(db, a.attemptId).catch(e => { console.error('[mastery] could not record the attempt', e); return null; });
+    const [linked] = mastery || a.feedback.passed !== undefined ? [] : await db.select({ content: tests.content }).from(attempts).innerJoin(tests, eq(attempts.testId, tests.id)).where(eq(attempts.id, a.attemptId)).limit(1);
+    const stepId = linked?.content.masteryStepId;
+    const step = !mastery && a.feedback.passed === undefined && stepId ? await getStep(db, stepId) : null;
+    const needsVerdict = !!step && 'claude' in step.passRule;
     return ok({
       saved: true, attemptId: a.attemptId, resultsUrl: `${origin}/#/result/${a.attemptId}`,
       ...(log ? { mistakesLog: log } : {}),
       ...(mastery ? { mastery: { stepId: mastery.stepId, counted: mastery.entry, stepStatus: mastery.status } } : {}),
-      ...(unknown.length ? { warning: `These questionIds are not in this attempt: ${[...new Set(unknown)].join(', ')}` } : {})
+      ...(unknown.length ? { warning: `These questionIds are not in this attempt: ${[...new Set(unknown)].join(', ')}` } : {}),
+      ...(needsVerdict ? { verdictMissing: `This attempt is a Writing Workshop step (${stepId}): save the feedback again with passed: true or false, or this version does not count.` } : {})
     });
   }));
 
@@ -280,6 +286,7 @@ export function buildMcpServer(db: Db, origin: string, fileStore?: FileStore): M
   }));
 
   registerStudyTools(server, db, origin);
+  registerWorkshopTools(server, db, origin);
   registerPlanTools(server, db, origin, fileStore);
   registerMasteryTools(server, db, origin);
   return server;

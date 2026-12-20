@@ -263,6 +263,8 @@ export const masterySteps = pgTable('mastery_steps', {
   title: text('title').notNull(),
   task: text('task'),
   lessonId: text('lesson_id'),
+  /** Writing Workshop step kind (Phase 18): plan_intro, body1, body2, conclusion, assembled, t1_overview, t1_comparison */
+  kind: text('step_kind'),
   passRule: jsonb('pass_rule').$type<PassRule>().notNull(),
   status: text('status').$type<MasteryStatus>().notNull().default('locked'),
   /** scored / marked attempts of the step's tests, oldest first (one entry per attempt) */

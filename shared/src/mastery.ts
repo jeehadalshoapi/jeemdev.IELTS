@@ -1,16 +1,21 @@
 /* Mastery ladders (ielts-site-spec-mastery.md item 1): steps that repeat until passed, then unlock the next step. */
 import { z } from 'zod';
 import { Slug } from './study';
+import { WORKSHOP_STEPS } from './workshop';
 
 export const MASTERY_STATUSES = ['locked', 'active', 'passed', 'recheck'] as const;
 export type MasteryStatus = (typeof MASTERY_STATUSES)[number];
 
 const InARow = z.number({ error: 'must be a whole number, e.g. 2' }).int().min(1).max(10);
-/** band 7+ twice in a row (writing, speaking), or 90 %+ twice in a row (auto-marked tests) */
+/**
+ * band 7+ twice in a row (writing, speaking), 90 %+ twice in a row (auto-marked tests), or (Phase 18, Writing Workshop)
+ * Claude decides: save_feedback with passed: true / false
+ */
 export const PassRule = z.union([
+  z.strictObject({ claude: z.literal(true, { error: 'must be true' }), inARow: InARow.default(1) }),
   z.strictObject({ minBand: z.number({ error: 'must be a band, e.g. 7' }).min(1).max(9).multipleOf(0.5, { error: 'must be a whole or half band' }), inARow: InARow.default(2) }),
   z.strictObject({ minPercent: z.number({ error: 'must be a percentage, e.g. 90' }).min(1).max(100), inARow: InARow.default(2) })
-], { error: 'must be { "minBand": 7, "inARow": 2 } or { "minPercent": 90, "inARow": 2 }' });
+], { error: 'must be { "minBand": 7, "inARow": 2 }, { "minPercent": 90, "inARow": 2 } or { "claude": true } (Claude marks passed in save_feedback)' });
 export type PassRule = z.output<typeof PassRule>;
 
 export const MasteryStepInput = z.strictObject({
@@ -23,6 +28,8 @@ export const MasteryStepInput = z.strictObject({
   title: z.string().trim().min(1, { error: 'must not be empty' }).max(200),
   task: z.string().trim().max(2000).optional(),
   lessonId: Slug.optional(),
+  /** Writing Workshop (Phase 18): which part of the essay this step practises */
+  kind: z.enum(WORKSHOP_STEPS, { error: `must be one of: ${WORKSHOP_STEPS.join(', ')}` }).optional(),
   passRule: PassRule,
   /** leave out to keep the current status (a new step starts locked; the first open step of a ladder becomes active) */
   status: z.enum(MASTERY_STATUSES, { error: 'must be locked, active, passed or recheck' }).optional()
@@ -47,6 +54,8 @@ export interface MasteryStep {
   title: string;
   task: string | null;
   lessonId: string | null;
+  /** Writing Workshop step kind (Phase 18), null for other ladders */
+  kind: string | null;
   passRule: PassRule;
   status: MasteryStatus;
   attempts: MasteryAttempt[];
@@ -79,5 +88,6 @@ export function trailingPasses(attempts: readonly MasteryAttempt[]): number {
 
 export function describePassRule(r: PassRule): string {
   const times = r.inARow === 1 ? 'once' : r.inARow === 2 ? 'twice in a row' : `${r.inARow} times in a row`;
+  if ('claude' in r) return r.inARow === 1 ? 'Claude marks it passed' : `Claude marks it passed ${times}`;
   return 'minBand' in r ? `band ${r.minBand}+ ${times}` : `${r.minPercent}%+ ${times}`;
 }

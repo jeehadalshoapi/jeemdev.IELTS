@@ -248,6 +248,31 @@ await setPlan(d.db, { days: [
     { id: 'd25b6', title: 'Q1 Opinion: Body 1', minutes: 20, section: 'mastery' }] }
 ] });
 
-writeFileSync('.data/e2e/ids.json', JSON.stringify({ sample: SAMPLE, listening: listening.id, writing: writing.id, gallery: gallery.id, drill: drill.id, speaking: speaking.id, essay: essayTest.id, readingMarked, writingMarked, writing9: writing9.id, map: mapTest.id, w1Drill: w1Drill.id, dictation: dictation.id, abandoned: abandoned.id, abandonedAttempt }));
+// Phase 18: the Writing Workshop. Q1: plan + introduction v1 not passed, v2 passed, Body 1 open (its test ready);
+// Q2: nothing written yet. The old ladders above (no step kinds) must not show on the Workshop page.
+await saveLesson(d.db, { id: 'ws-t2-q1-opinion', section: 'workshop', order: 1, kind: 'reference', skill: 'writing', title: 'Q1 · Opinion · Free public transport',
+  summary: 'To what extent do you agree or disagree?', sections: [{ heading: 'The question', markdown: '*Some people believe that the best way to reduce traffic in cities is to make public transport free for everyone. To what extent do you agree or disagree?*' }, { heading: 'What the essay must contain', markdown: 'A clear position in the introduction, every body paragraph and the conclusion.' }] }, 'create');
+await saveLesson(d.db, { id: 'ws-t2-q2-discussion', section: 'workshop', order: 2, kind: 'reference', skill: 'writing', title: 'Q2 · Discussion · Academic vs practical skills', sections: [{ markdown: 'Discuss both views and give your own opinion.' }] }, 'create');
+const wsStep = (ladder: string, title: string, lessonId: string) => (id: string, order: number, kind: string, stepTitle: string, task?: string) =>
+  ({ id, ladder, ladderTitle: title, order, title: stepTitle, kind, lessonId, passRule: { claude: true }, ...(task ? { task } : {}) });
+const q1 = wsStep('ws-q1', 'Q1 Opinion', 'ws-t2-q1-opinion'), q2 = wsStep('ws-q2', 'Q2 Discussion', 'ws-t2-q2-discussion');
+await upsertSteps(d.db, [
+  q1('ws-q1-plan', 1, 'plan_intro', 'Plan + introduction', 'Plan ≤ 3 min · introduction 40–55 words'), q1('ws-q1-body1', 2, 'body1', 'Body 1', '90–130 words, PEEL'),
+  q1('ws-q1-body2', 3, 'body2', 'Body 2'), q1('ws-q1-conclusion', 4, 'conclusion', 'Conclusion'), q1('ws-q1-essay', 5, 'assembled', 'Assembled essay'),
+  q2('ws-q2-plan', 1, 'plan_intro', 'Plan + introduction'), q2('ws-q2-body1', 2, 'body1', 'Body 1')
+]);
+const q1Prompt = 'Some people believe that the best way to reduce traffic in cities is to make public transport free for everyone. To what extent do you agree or disagree?';
+const wsPlan = await createTest(d.db, { title: 'Workshop Q1 · Plan + introduction', skill: 'writing', kind: 'practice', masteryStepId: 'ws-q1-plan',
+  parts: [{ id: 'p1', title: 'Task 2', questionGroups: [{ id: 'w1', type: 'writing_task2', prompt: q1Prompt, mode: 'plan_intro', planTimeMin: 3, introTimeMin: 7, introMinWords: 40 }] }], answerKey: {} } as never, { source: 'claude' });
+const wsBody1 = await createTest(d.db, { title: 'Workshop Q1 · Body 1', skill: 'writing', kind: 'practice', masteryStepId: 'ws-q1-body1',
+  parts: [{ id: 'p1', title: 'Body 1', questionGroups: [{ id: 'w1', type: 'paragraph', prompt: `${q1Prompt}\n\nWrite Body 1 for your thesis.`, structure: 'PEEL', minWords: 90 }] }], answerKey: {} } as never, { source: 'claude' });
+await createTest(d.db, { title: 'Workshop Q2 · Plan + introduction', skill: 'writing', kind: 'practice', masteryStepId: 'ws-q2-plan',
+  parts: [{ id: 'p1', title: 'Task 2', questionGroups: [{ id: 'w1', type: 'writing_task2', prompt: 'Discuss both views and give your own opinion.', mode: 'plan_intro', planTimeMin: 3, introTimeMin: 7, introMinWords: 40 }] }], answerKey: {} } as never, { source: 'claude' });
+const wsV1 = await finished(wsPlan.id, { w1: { plan: 'agree', introduction: 'Free transport is good for cities.' } }, 2, { summary: 'The thesis gives no reasons, and **free** is missing.', passed: false });
+await recordMasteryAttempt(d.db, wsV1);
+const wsV2 = await finished(wsPlan.id, { w1: { plan: 'partly agree · traffic ↓ · cost to taxpayers', introduction: 'It is sometimes argued that making buses and trains free of charge is the most effective way to ease urban congestion. I partly agree: free fares would persuade many drivers to leave their cars at home, but the cost to taxpayers means it cannot be the only measure.' } }, 1, { summary: 'Clear, partly-agree position with both reasons. 48 words, no copied phrases.', passed: true });
+await recordMasteryAttempt(d.db, wsV2);
+
+writeFileSync('.data/e2e/ids.json', JSON.stringify({ sample: SAMPLE, listening: listening.id, writing: writing.id, gallery: gallery.id, drill: drill.id, speaking: speaking.id, essay: essayTest.id, readingMarked, writingMarked, writing9: writing9.id, map: mapTest.id, w1Drill: w1Drill.id, wsBody1: wsBody1.id, wsV1, wsV2, dictation: dictation.id, abandoned: abandoned.id, abandonedAttempt }));
 await d.close();
 console.log('Ready. Start the server with:  PGLITE_DIR=.data/e2e/pglite UPLOAD_DIR=.data/e2e/uploads node server/dist/main.js');

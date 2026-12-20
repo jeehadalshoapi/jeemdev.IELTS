@@ -1,6 +1,7 @@
 /*
  * #/ — the dashboard (Phase 17, spec v1 §5). The first screen holds only: the countdown to the exam (+ pinned pages
- * such as "Start here"), Today (today's plan blocks), and the current level per skill with the target.
+ * such as "Start here"), Today (today's plan blocks), the next Writing Workshop step (Phase 18), and the current level
+ * per skill with the target.
  * Everything else folds into one line each below: tests in progress, new feedback, tests to do.
  * Finished tests and every result live on the Done page (#/done); charts on History.
  */
@@ -11,18 +12,21 @@ import { calendarDaysUntil, daysUntil, fmtDate, fmtDay } from '../lib/format';
 import { confirmDialog, toast } from '../lib/ui';
 import { appHeader, fmtBandValue, kindBadge, skillBadge, timeText } from './common';
 import { todayCard } from './plan';
+import { loadWorkshop, nextStepCard } from './workshop';
 
 const SKILL_NAME: Record<ExamSkill, string> = { listening: 'Listening', reading: 'Reading', writing: 'Writing', speaking: 'Speaking' };
 
 export async function mountDashboard(root: HTMLElement): Promise<void> {
-  const [d, exam, lessons, today] = await Promise.all([
-    api<DashboardResponse>('/dashboard'), api<ExamInfo>('/exam'), api<LessonSummary[]>('/lessons'), todayCard()]);
+  const [d, exam, lessons, today, chains] = await Promise.all([
+    api<DashboardResponse>('/dashboard'), api<ExamInfo>('/exam'), api<LessonSummary[]>('/lessons'), todayCard(), loadWorkshop()]);
   const page = el('div', { class: 'page dash' });
   root.append(appHeader('Dashboard'), page);
 
   const pinned = lessons.filter(l => l.pinned && !l.archived && l.section !== 'hidden');
   page.append(countdownCard(exam, pinned));
   if (today) page.appendChild(today);
+  const next = nextStepCard(chains);
+  if (next) page.appendChild(next);
   page.appendChild(levelCard(exam));
 
   // below the first screen: one folded line each
@@ -111,7 +115,7 @@ export function dueBadge(due: string | null): HTMLElement | null {
 /** "W1 Introduction ●○" for a test of a mastery step */
 export function masteryPill(m: NonNullable<TestListItem['mastery']>): HTMLElement {
   const dots = '●'.repeat(Math.min(m.passesInARow, m.inARow)) + '○'.repeat(Math.max(0, m.inARow - m.passesInARow));
-  return el('a', { class: `badge badge-mastery st-${m.status}`, href: '#/mastery', title: `Mastery step: ${m.passesInARow} of ${m.inARow} passes in a row` },
+  return el('a', { class: `badge badge-mastery st-${m.status}`, href: '#/workshop', title: `Workshop step: ${m.passesInARow} of ${m.inARow} passes in a row` },
     `🎯 ${m.title} ${m.status === 'passed' ? '✓' : dots}`);
 }
 

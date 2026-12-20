@@ -13,6 +13,7 @@ import { el } from '../lib/dom';
 import { fmtDate } from '../lib/format';
 import { inlineMd, mdRich } from '../lib/markup';
 import { appHeader, SKILL_ICON } from './common';
+import { loadWorkshop, workPanel } from './workshop';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const skillTag = (s: string | null) => (s ? el('span', { class: `badge badge-${s}` }, `${(SKILL_ICON as Record<string, string>)[s] ?? ''} ${cap(s)}`.trim()) : null);
@@ -208,6 +209,8 @@ function archivedBanner(v: LessonView, restored: () => void): HTMLElement {
 
 export async function mountLesson(root: HTMLElement, id: string): Promise<void> {
   const v = await api<LessonView>(`/lessons/${encodeURIComponent(id)}`);
+  // a Writing Workshop question page (Phase 18): its chain's "My work" panel under the header
+  const chains = v.placement.section === 'workshop' ? (await loadWorkshop()).filter(c => c.lessonId === id) : [];
   const l = v.lesson;
   const place = v.placement.section && v.placement.section !== 'hidden' ? LESSON_PLACE_TITLES[v.placement.section] : null;
   const banner: HTMLElement | null = v.placement.archived ? archivedBanner(v, () => banner?.remove()) : null;
@@ -220,6 +223,7 @@ export async function mountLesson(root: HTMLElement, id: string): Promise<void> 
   root.append(appHeader('Lesson', true), el('div', { class: 'page lesson-page' },
     el('a', { class: 'back-link', href: v.placement.archived ? '#/lessons?archive=1' : '#/lessons' }, '← All lessons'),
     banner, head,
+    chains.map(workPanel),
     l.sections.map(section),
     v.tests.length || v.vocabularySets.length ? el('section', { class: 'card lesson-links' },
       el('h3', { class: 'card-title' }, 'Practise this'),

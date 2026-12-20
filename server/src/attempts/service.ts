@@ -4,6 +4,7 @@ import {
   type DictationPlay, type RecordingInfo, type SaveResult, type TestContent, type Timing
 } from '@ielts/shared';
 import { recordMasteryAttempt } from '../study/mastery';
+import { assembledPrefill, workshopContext } from '../study/workshop';
 import { tickTestBlocks } from '../study/plan';
 import { logVocabQuiz } from '../study/vocab-quiz';
 import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm';
@@ -107,11 +108,13 @@ async function loadPair(db: Db, attemptId: string): Promise<{ a: AttemptRow; t: 
 
 export async function createAttempt(db: Db, testId: string, mode: AttemptMode, device?: { id?: string; ua?: string }): Promise<string> {
   if (!isUuid(testId)) throw notFound('Test not found');
-  const [t] = await db.select({ id: tests.id }).from(tests).where(eq(tests.id, testId)).limit(1);
+  const [t] = await db.select({ id: tests.id, content: tests.content }).from(tests).where(eq(tests.id, testId)).limit(1);
   if (!t) throw notFound('Test not found');
   const now = new Date().toISOString();
   const deviceLog = device?.id ? [{ id: device.id, ua: device.ua ?? '', firstSeen: now, lastSeen: now, saves: 0 }] : [];
-  const [row] = await db.insert(attempts).values({ testId, mode, deviceLog }).returning({ id: attempts.id });
+  // Writing Workshop: the assembled essay starts from the passed introduction, bodies and conclusion (Phase 18)
+  const prefill = await assembledPrefill(db, t.content).catch(e => { console.error('[workshop] could not assemble the essay', e); return null; });
+  const [row] = await db.insert(attempts).values({ testId, mode, deviceLog, ...(prefill ? { answers: { [prefill.groupId]: prefill.text } } : {}) }).returning({ id: attempts.id });
   if (!row) throw new Error('insert returned no row');
   return row.id;
 }
@@ -129,7 +132,8 @@ export async function getAttemptView(db: Db, attemptId: string): Promise<Attempt
     },
     test: publicTest(t),
     timing: computeTiming(a, t.content, now),
-    recordings: await recordingsOf(db, a.id)
+    recordings: await recordingsOf(db, a.id),
+    workshop: await workshopContext(db, t.content).catch(e => { console.error('[workshop] could not load the earlier parts', e); return null; })
   };
 }
 

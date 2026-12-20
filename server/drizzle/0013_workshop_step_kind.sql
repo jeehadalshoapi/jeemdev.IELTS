@@ -1,0 +1,1 @@
+ALTER TABLE "mastery_steps" ADD COLUMN "step_kind" text;

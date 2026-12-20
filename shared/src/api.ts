@@ -6,6 +6,7 @@ import { SECTION_SKILLS, STATUSES, type Kind, type SectionSkill, type Skill, typ
 import type { AutoScore, MarkReason } from './scoring';
 import type { SpeechLine } from './speech';
 import type { Issue } from './validate';
+import type { WorkshopContext } from './workshop';
 
 export const ATTEMPT_MODES = ['exam', 'practice'] as const;
 export type AttemptMode = (typeof ATTEMPT_MODES)[number];
@@ -83,6 +84,8 @@ export interface AttemptView {
   timing: Timing;
   /** speaking recordings saved so far, by item (question) id */
   recordings: Record<string, RecordingInfo>;
+  /** Writing Workshop (Phase 18): the passed earlier parts this step builds on; null for other tests */
+  workshop: WorkshopContext | null;
 }
 
 /** a speaking answer recorded in the browser (Phase 6) */

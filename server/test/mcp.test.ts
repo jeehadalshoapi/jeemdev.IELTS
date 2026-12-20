@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { exampleTestForType, URBAN_BEEKEEPING, type ConnectorResponse, type DashboardResponse, type ResultView } from '@ielts/shared';
+import { exampleTestForType, nextWorkshopStep, URBAN_BEEKEEPING, type AttemptView, type ConnectorResponse, type DashboardResponse, type ResultView, type WorkshopResponse } from '@ielts/shared';
 import { loadConfig } from '../src/config';
 import { tokenVerifier } from '../src/mcp/oauth';
 import { applyChanges } from '../src/mcp/tools';
@@ -610,13 +610,14 @@ describe('plan and picture tools (Phase 10)', () => {
     expect((await callTool(token, 'get_mastery_step', { id: 'nope' })).text).toContain('no mastery step');
     expect((await callTool(token, 'update_mastery_step', { id: 'w2-body' })).isError).toBe(true);
   });
-  it('mastery: 33 tools (32 − add_to_folder + get_exam, set_exam); a new step counts attempts submitted before it existed; update with "changes"', async () => {
+  it('mastery: 34 tools (33 + get_workshop); a new step counts attempts submitted before it existed; update with "changes"', async () => {
     const list = await rpc(token, 'tools/list');
     const names = ((list.body.result as { tools: Array<{ name: string }> }).tools).map(t => t.name);
     expect(names).toEqual(expect.arrayContaining(['upsert_mastery_step', 'list_mastery', 'get_mastery_step', 'update_mastery_step']));
     expect(names).toEqual(expect.arrayContaining(['get_exam', 'set_exam']));
     expect(names).not.toContain('add_to_folder');
-    expect(names).toHaveLength(33);
+    expect(names).toContain('get_workshop');
+    expect(names).toHaveLength(34);
 
     const t = await callTool(token, 'create_test', { test: { ...exampleTestForType('tfng'), title: 'R1 early', masteryStepId: 'r1-word-box' } });
     expect(t.data.warnings.join(' ')).toContain('no mastery step "r1-word-box"');
@@ -643,5 +644,83 @@ describe('plan and picture tools (Phase 10)', () => {
     expect(u.data.step).toMatchObject({ task: '8 statements', lessonId: 'ref-reading', passRule: { minPercent: 80, inARow: 3 } });
     expect((await callTool(token, 'update_mastery_step', { id: 'r2-tfng', changes: { passRule: { minBand: 7.3 } } })).isError).toBe(true);
     expect((await callTool(token, 'get_mastery_step', { id: 'r1-word-box' })).data.tests[0].url).toContain('#/test/');
+  });
+});
+
+describe('Writing Workshop (Phase 18)', () => {
+  let token: string;
+  beforeAll(async () => { token = (await connect()).access; });
+  const start = async (testId: string) => (await json<{ id: string }>(await me.post(`/api/tests/${testId}/attempts`, { mode: 'practice' }))).id;
+  const write = async (id: string, answers: Record<string, unknown>) => {
+    expect((await me.patch(`/api/attempts/${id}`, { answers })).status).toBe(200);
+    expect((await me.post(`/api/attempts/${id}/submit`, {})).status).toBe(200);
+  };
+  const lesson = 'ws-t2-q1-opinion';
+
+  it('a chain: Claude decides each step, retries are versions, later steps see the passed parts, the essay is assembled', async () => {
+    await callTool(token, 'create_lesson', { lesson: { id: lesson, section: 'workshop', kind: 'reference', title: 'Q1 · Opinion · Free public transport', sections: [{ markdown: 'The question.' }] } });
+    const step = (id: string, order: number, kind: string, title: string) => ({ id, ladder: 'ws-q1', ladderTitle: 'Q1 Opinion', order, title, kind, lessonId: lesson, passRule: { claude: true } });
+    const up = await callTool(token, 'upsert_mastery_step', { steps: [step('ws-q1-plan', 1, 'plan_intro', 'Plan + introduction'), step('ws-q1-body1', 2, 'body1', 'Body 1'), step('ws-q1-essay', 3, 'assembled', 'Assembled essay')] });
+    expect(up.isError).toBe(false);
+    expect(up.data.steps[0]).toMatchObject({ id: 'ws-q1-plan', kind: 'plan_intro', status: 'active', passRuleText: 'Claude marks it passed' });
+    expect((await callTool(token, 'upsert_mastery_step', { steps: [{ ...step('ws-bad', 1, 'body3', 'x'), ladder: 'ws-x' }] })).text).toContain('kind');
+
+    const plan = exampleTestForType('writing_task2');
+    const essay = structuredClone(plan);
+    (essay.parts[0]!.questionGroups[0] as { mode: string }).mode = 'essay';
+    const make = async (doc: object, title: string, stepId: string) => (await callTool(token, 'create_test', { test: { ...doc, title, masteryStepId: stepId } })).data.id as string;
+    const planT = await make(plan, 'WS Q1 plan + intro', 'ws-q1-plan');
+    const bodyT = await make(exampleTestForType('paragraph'), 'WS Q1 Body 1', 'ws-q1-body1');
+    const essayT = await make(essay, 'WS Q1 assembled', 'ws-q1-essay');
+
+    // v1: marked without a verdict (does not count, Claude is told), then not passed
+    const v1 = await start(planT);
+    await write(v1, { w1: { plan: 'P1', introduction: 'Free transport is good.' } });
+    const noVerdict = await callTool(token, 'save_feedback', { attemptId: v1, feedback: { summary: 'Thesis too vague.' } });
+    expect(noVerdict.data.verdictMissing).toContain('ws-q1-plan');
+    const fail1 = await callTool(token, 'save_feedback', { attemptId: v1, feedback: { summary: 'Thesis too vague.', passed: false } });
+    expect(fail1.data.mastery).toMatchObject({ stepId: 'ws-q1-plan', stepStatus: 'active' });
+    expect(fail1.data.verdictMissing).toBeUndefined();
+    // v2 = the same test again, and it passes: Body 1 opens
+    const v2 = await start(planT);
+    await write(v2, { w1: { plan: 'P2: agree, traffic + cost', introduction: 'Free buses would cut traffic.' } });
+    expect((await callTool(token, 'save_feedback', { attemptId: v2, feedback: { summary: 'Clear position.', passed: true } })).data.mastery).toMatchObject({ stepStatus: 'passed' });
+    expect((await callTool(token, 'get_mastery_step', { id: 'ws-q1-body1' })).data.status).toBe('active');
+
+    // Body 1 shows the passed plan + introduction above the box
+    const b1 = await start(bodyT);
+    const view = await json<AttemptView>(await me.get(`/api/attempts/${b1}`));
+    expect(view.workshop).toMatchObject({ ladder: 'ws-q1', ladderTitle: 'Q1 Opinion', step: { id: 'ws-q1-body1', kind: 'body1' } });
+    expect(view.workshop!.parts).toEqual([expect.objectContaining({ kind: 'plan_intro', version: 2, text: 'Free buses would cut traffic.', plan: 'P2: agree, traffic + cost' })]);
+    await write(b1, { w1: 'Body one text.' });
+    await callTool(token, 'save_feedback', { attemptId: b1, feedback: { summary: 'Good PEEL.', passed: true } });
+
+    // the assembled essay starts from the passed parts; other tests have no workshop context
+    const e1 = await start(essayT);
+    const ev = await json<AttemptView>(await me.get(`/api/attempts/${e1}`));
+    expect(ev.attempt.answers.w1).toBe('Free buses would cut traffic.\n\nBody one text.');
+    expect(ev.workshop!.step.kind).toBe('assembled');
+    expect((await json<AttemptView>(await me.get(`/api/attempts/${await start(SAMPLE_TEST_ID)}`))).workshop).toBeNull();
+
+    // the website: only workshop chains (not the old ladders), versions, current step, best version, latest note
+    const { chains } = await json<WorkshopResponse>(await me.get('/api/workshop'));
+    expect(chains.map(c => c.ladder)).toEqual(['ws-q1']);
+    const c = chains[0]!;
+    expect(c).toMatchObject({ lessonId: lesson, lessonTitle: 'Q1 · Opinion · Free public transport', current: 'ws-q1-essay' });
+    expect(c.steps[0]!.versions.map(v => [v.version, v.status, v.passed])).toEqual([[1, 'marked', false], [2, 'marked', true]]);
+    expect(c.steps[2]!).toMatchObject({ label: 'Assembled essay', inProgressAttemptId: e1, openTestId: essayT });
+    expect(c.best.map(p => [p.kind, p.version])).toEqual([['plan_intro', 2], ['body1', 1]]);
+    expect(c.latestNote).toMatchObject({ stepTitle: 'Body 1', version: 1, passed: true, attemptId: b1 });
+    expect(nextWorkshopStep(chains)).toMatchObject({ version: 1, href: `#/attempt/${e1}` });
+
+    // the connector
+    const all = await callTool(token, 'get_workshop', {});
+    expect(all.data.chains[0]).toMatchObject({ chain: 'ws-q1', current: 'ws-q1-essay' });
+    const one = await callTool(token, 'get_workshop', { chain: 'ws-q1' });
+    expect(one.data.steps[0]).toMatchObject({ kind: 'plan_intro', status: 'passed', passRule: 'Claude marks it passed' });
+    expect(one.data.steps[0].versions[1]).toMatchObject({ version: 2, passed: true, text: 'Free buses would cut traffic.' });
+    expect(one.data.steps[0].versions[1].resultsUrl).toContain(`#/result/${v2}`);
+    expect(one.data.best).toHaveLength(2);
+    expect((await callTool(token, 'get_workshop', { chain: 'nope' })).text).toContain('Chains: ws-q1');
   });
 });

@@ -5,7 +5,7 @@ import { ApiError } from './lib/api';
 import { el } from './lib/dom';
 import { mountDashboard } from './pages/dashboard';
 import { mountDone } from './pages/done';
-import { mountMastery } from './pages/mastery';
+import { mountWorkshop } from './pages/workshop';
 import { mountHistory } from './pages/history';
 import { mountImport } from './pages/import';
 import { mountLesson, mountLessons } from './pages/lessons';
@@ -51,7 +51,7 @@ async function render(): Promise<void> {
       else if (name === 'mistakes') await mountMistakes(app);
       else if (name === 'plan') await mountPlan(app);
       else if (name === 'done') await mountDone(app);
-      else if (name === 'mastery') await mountMastery(app);
+      else if (name === 'workshop' || name === 'mastery') await mountWorkshop(app);
       else if (name === 'settings') await mountSettings(app);
       else if (name === 'import') view = mountImport(app);
       else await mountDashboard(app);

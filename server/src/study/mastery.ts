@@ -4,7 +4,7 @@
  * Tests link to a step with "masteryStepId"; their attempts are added when scored (submit) or marked (save_feedback).
  */
 import {
-  MASTERY_STATUSES, MasteryStepInput, PassRule, trailingPasses,
+  MASTERY_STATUSES, MasteryStepInput, PassRule, trailingPasses, WORKSHOP_STEPS,
   type MasteryAttempt, type MasteryLadder, type MasteryResponse, type MasteryStatus, type MasteryStep
 } from '@ielts/shared';
 import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
@@ -17,7 +17,7 @@ type Row = typeof masterySteps.$inferSelect;
 
 export function stepOf(r: Row): MasteryStep {
   return {
-    id: r.id, ladder: r.ladder, ladderTitle: r.ladderTitle, order: r.order, title: r.title, task: r.task, lessonId: r.lessonId,
+    id: r.id, ladder: r.ladder, ladderTitle: r.ladderTitle, order: r.order, title: r.title, task: r.task, lessonId: r.lessonId, kind: r.kind ?? null,
     passRule: r.passRule, status: r.status, attempts: r.attempts, passesInARow: trailingPasses(r.attempts), updatedAt: r.updatedAt.toISOString()
   };
 }
@@ -50,7 +50,7 @@ export async function upsertSteps(db: Db, input: unknown): Promise<{ created: st
   for (const s of steps) {
     const values = {
       ladder: s.ladder, ladderTitle: s.ladderTitle ?? null, order: s.order, title: s.title, task: s.task ?? null, lessonId: s.lessonId ?? null,
-      passRule: s.passRule, updatedAt: now
+      kind: s.kind ?? null, passRule: s.passRule, updatedAt: now
     };
     const old = existing.get(s.id);
     if (old) {
@@ -124,6 +124,7 @@ export const StepChanges = z.strictObject({
   task: z.string().trim().max(2000).nullable().optional(),
   lessonId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/, { error: 'must be a lesson id such as "ref-writing-task2"' }).nullable().optional(),
   order: z.number().int().min(0).max(999).optional(),
+  kind: z.enum(WORKSHOP_STEPS, { error: `must be one of: ${WORKSHOP_STEPS.join(', ')}` }).nullable().optional(),
   passRule: PassRule.optional(),
   resetAttempts: z.boolean().optional()
 });
@@ -139,6 +140,7 @@ export async function updateStep(db: Db, id: string, input: StepChanges): Promis
     ...(change.task !== undefined ? { task: change.task } : {}),
     ...(change.lessonId !== undefined ? { lessonId: change.lessonId } : {}),
     ...(change.order !== undefined ? { order: change.order } : {}),
+    ...(change.kind !== undefined ? { kind: change.kind } : {}),
     ...(change.passRule ? { passRule: change.passRule } : {}),
     ...(change.resetAttempts ? { attempts: [] } : {}),
     updatedAt: new Date()
@@ -176,7 +178,11 @@ export async function recordMasteryAttempt(db: Db, attemptId: string): Promise<{
   const band = feedbackBand ?? (typeof auto?.band === 'number' ? auto.band : null);
   const rule = step.passRule;
   let passed: boolean;
-  if ('minBand' in rule) {
+  if ('claude' in rule) {
+    // Writing Workshop: Claude's verdict in save_feedback (no verdict yet = the attempt does not count yet)
+    if (typeof a.feedback?.passed !== 'boolean') return null;
+    passed = a.feedback.passed;
+  } else if ('minBand' in rule) {
     if (band === null) return null; // writing / speaking: wait for Claude's band
     passed = band >= rule.minBand;
   } else {
