@@ -1,65 +1,48 @@
-/* Lessons (Phase 8, ielts-site-spec.md item 1): reference pages first, then lessons grouped by week and day.
- * Phase 14: search + filters (show, skill, when, study week, day range, sort), kept in the address.
+/* Lessons (Phase 8, ielts-site-spec.md item 1).
  * Phase 15: ★ favourites (stored on the server, so every device sees them): a star on each card and on the lesson page,
- * a Favourites filter, and a ★ Favourites section at the top while no filter is on.
- * Phase 16: the owner's folders (a lesson can be in several): a folder bar, 📁 on each card and on the lesson page,
- * a coloured stripe and chips on the cards. */
-import { FOLDER_COLORS, LESSON_SKILLS, type LessonFolder, type LessonSection, type LessonSummary, type LessonView } from '@ielts/shared';
+ * and a ★ Favourites block near the top.
+ * Phase 17 (spec v1 §2–3): fixed sections in a fixed order (Start here · Review guides · Writing Workshop · Test reviews ·
+ * My progress · Course history), each one folds; Course history is folded at first and has sub-headings (groups).
+ * Pinned pages come first. Hidden pages (rules for Claude) are not shown. Archived pages sit behind "Show archive"
+ * (#/lessons?archive=1) and open with a "Replaced by" banner and a Restore button. Search looks through every shown page.
+ * The Phase 14 filters and the Phase 16 folder bar were removed (the folder data is kept on the server). */
+import { LESSON_PLACE_TITLES, LESSON_PLACES, type LessonPlace, type LessonSection, type LessonSummary, type LessonView } from '@ielts/shared';
 import { api } from '../lib/api';
-import { confirmDialog, toast } from '../lib/ui';
+import { toast } from '../lib/ui';
 import { el } from '../lib/dom';
 import { fmtDate } from '../lib/format';
 import { inlineMd, mdRich } from '../lib/markup';
 import { appHeader, SKILL_ICON } from './common';
-import { chooseFoldersDialog, editFolderDialog, folderChip } from './folders';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const skillTag = (s: string | null) => (s ? el('span', { class: `badge badge-${s}` }, `${(SKILL_ICON as Record<string, string>)[s] ?? ''} ${cap(s)}`.trim()) : null);
 
-/* ---------- the list: filters live in the address (#/lessons?show=lesson&skill=reading&when=7&sort=old) ---------- */
-
-type Show = 'all' | 'lesson' | 'reference';
-type Sort = 'new' | 'old' | 'az';
-interface LessonFilter { folder: string | null; show: Show; fav: boolean; skill: string | null; week: string | null; when: number; from: number | null; to: number | null; sort: Sort }
-
-const WHEN: Array<[number, string]> = [[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']];
-const SORTS: Array<[Sort, string]> = [['new', 'Newest first'], ['old', 'Oldest first'], ['az', 'A–Z']];
 const DAY_MS = 86400_000;
-
 const localIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-/** the date that counts for "when": the plan date of a lesson's day, else the day it was added; a reference page: its last update */
-const whenOf = (l: LessonSummary) => (l.kind === 'reference' ? localIso(new Date(l.updatedAt)) : l.date ?? localIso(new Date(l.createdAt)));
 const shortDate = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const ageDays = (iso: string) => (Date.now() - new Date(iso).getTime()) / DAY_MS;
 
-function readLessonFilter(): LessonFilter {
-  const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
-  const num = (k: string) => { const v = q.get(k); return v && /^\d{1,3}$/.test(v) ? Number(v) : null; };
-  const show = q.get('show'), sort = q.get('sort'), when = Number(q.get('when'));
-  return {
-    folder: q.get('folder'),
-    show: show === 'lesson' || show === 'reference' ? show : 'all',
-    fav: q.get('fav') === '1',
-    skill: q.get('skill'), week: q.get('week'),
-    when: WHEN.some(([d]) => d === when) ? when : 0,
-    from: num('from'), to: num('to'),
-    sort: sort === 'old' || sort === 'az' ? sort : 'new'
-  };
-}
+/** the sections shown on the page, in order ("unsorted" = pages Claude has not placed yet) */
+type Block = Exclude<LessonPlace, 'hidden'> | 'unsorted';
+const BLOCKS: Block[] = [...LESSON_PLACES.filter((p): p is Exclude<LessonPlace, 'hidden'> => p !== 'hidden' && p !== 'history'), 'unsorted', 'history'];
+const BLOCK_TITLE: Record<Block, string> = { ...(LESSON_PLACE_TITLES as Record<Exclude<LessonPlace, 'hidden'>, string>), unsorted: 'Not sorted yet' };
+const BLOCK_ICON: Record<Block, string> = { start: '📌', guides: '📚', workshop: '✍️', reviews: '📝', progress: '📈', history: '🗂', unsorted: '📥' };
+/** Course history starts folded (spec §2) */
+const FOLDED_AT_FIRST: ReadonlySet<Block> = new Set<Block>(['history']);
 
-function writeLessonFilter(f: LessonFilter): void {
-  const q = new URLSearchParams();
-  if (f.folder) q.set('folder', f.folder);
-  if (f.show !== 'all') q.set('show', f.show);
-  if (f.fav) q.set('fav', '1');
-  if (f.skill) q.set('skill', f.skill);
-  if (f.week) q.set('week', f.week);
-  if (f.when) q.set('when', String(f.when));
-  if (f.from !== null) q.set('from', String(f.from));
-  if (f.to !== null) q.set('to', String(f.to));
-  if (f.sort !== 'new') q.set('sort', f.sort);
-  const s = q.toString();
-  history.replaceState(null, '', `#/lessons${s ? `?${s}` : ''}`);
+const blockOf = (l: LessonSummary): Block | null => (l.section === 'hidden' ? null : l.section ?? 'unsorted');
+
+/**
+ * Order inside a section: the manual order first (1, 2, 3 …), then pages without one. Test reviews: newest first;
+ * everything else by day, then title.
+ */
+function compareIn(block: Block) {
+  return (a: LessonSummary, b: LessonSummary) => {
+    const oa = a.order ?? Infinity, ob = b.order ?? Infinity;
+    if (oa !== ob) return oa - ob;
+    if (block === 'reviews') return (b.day ?? -1) - (a.day ?? -1) || b.createdAt.localeCompare(a.createdAt);
+    return (a.day ?? Infinity) - (b.day ?? Infinity) || a.title.localeCompare(b.title, 'en', { numeric: true });
+  };
 }
 
 /** ☆ / ★: saves at once (the star changes first, and goes back if the server refuses) */
@@ -87,183 +70,104 @@ function favButton(id: string, on: boolean, changed: (on: boolean) => void): HTM
 }
 
 export async function mountLessons(root: HTMLElement): Promise<void> {
-  const [list, folders] = await Promise.all([api<LessonSummary[]>('/lessons'), api<LessonFolder[]>('/lesson-folders')]);
+  const all = await api<LessonSummary[]>('/lessons');
   const page = el('div', { class: 'page' });
   root.append(appHeader('Lessons'), page);
-  if (!list.length) {
+  const shown = all.filter(l => !l.archived && blockOf(l) !== null);
+  const archived = all.filter(l => l.archived).sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
+  const titleOf = new Map(all.map(l => [l.id, l.title]));
+  if (!shown.length && !archived.length) {
     page.appendChild(el('div', { class: 'empty' }, el('h3', null, 'No lessons yet'),
       el('p', null, 'Ask Claude in claude.ai to put a lesson or a reference page on your site (for example the Day 23 lesson, or the Task 2 method).')));
     return;
   }
-  const f = readLessonFilter();
-  const skills = LESSON_SKILLS.filter(s => list.some(l => l.skill === s));
-  const weeks = [...new Set(list.filter(l => l.kind === 'lesson' && l.week).map(l => l.week!))]
-    .sort((a, b) => Math.min(...list.filter(l => l.week === a && l.day !== null).map(l => l.day!)) - Math.min(...list.filter(l => l.week === b && l.day !== null).map(l => l.day!)));
-  if (f.skill && !skills.includes(f.skill as (typeof LESSON_SKILLS)[number])) f.skill = null;
-  if (f.week && !weeks.includes(f.week)) f.week = null;
-  if (f.folder && !folders.some(x => x.id === f.folder)) f.folder = null;
-
+  let showArchive = new URLSearchParams(location.hash.split('?')[1] ?? '').get('archive') === '1';
   const search = el('input', { class: 'input lesson-search', type: 'search', placeholder: 'Search lessons…', 'aria-label': 'Search lessons' });
-  const dayInput = (v: number | null, label: string) => el('input', { class: 'input day-input', type: 'text', inputmode: 'numeric', maxlength: '3', placeholder: label === 'From day' ? 'from' : 'to', 'aria-label': label, value: v === null ? '' : String(v) });
-  const fromIn = dayInput(f.from, 'From day'), toIn = dayInput(f.to, 'To day');
-  const filters = el('div', { class: 'filter-row lesson-filters', id: 'lesson-filters' });
-  // on a phone the filters fold away behind this button (CSS shows it below 560px)
-  const toggle = el('button', { type: 'button', class: 'btn btn-sm filters-toggle', 'aria-expanded': 'false', 'aria-controls': 'lesson-filters', onclick: () => {
-    const open = filters.classList.toggle('open');
-    toggle.setAttribute('aria-expanded', String(open));
-  } });
   const status = el('p', { class: 'lesson-count muted', role: 'status' });
   const body = el('div');
-  const folderBar = el('div', { class: 'folder-bar', role: 'group', 'aria-label': 'Folders' });
-  page.append(el('div', { class: 'toolbar' }, search, toggle), folderBar, filters, status, body);
-
-  /* ---------- folders ---------- */
-  const inFolder = (id: string) => list.filter(l => l.folders.includes(id)).length;
-  const folderOf = (id: string) => folders.find(x => x.id === id);
-  function drawFolders() {
-    const chip = (id: string | null, label: HTMLElement | string, extraClass = '') => el('button', {
-      type: 'button', class: `folder-tab${extraClass}${f.folder === id ? ' on' : ''}`, 'aria-pressed': String(f.folder === id),
-      onclick: () => { f.folder = f.folder === id ? null : id; changed(); }
-    }, label);
-    const current = f.folder ? folderOf(f.folder) : undefined;
-    folderBar.replaceChildren(
-      el('div', { class: 'folder-tabs' },
-        chip(null, `📚 All lessons`),
-        folders.map(x => chip(x.id, folderChip(x, ` ${inFolder(x.id)}`), ` fc-${x.color}`)),
-        el('button', { type: 'button', class: 'folder-tab folder-add', onclick: async () => {
-          const made = await editFolderDialog(undefined, nextColor());
-          if (made) { folders.push(made); f.folder = made.id; changed(); toast(`Folder "${made.name}" made. Use 📁 on a lesson to put it in.`, 'ok', 3600); }
-        } }, '+ New folder')),
-      current ? el('div', { class: 'folder-head' },
-        el('span', { class: 'muted' }, inFolder(current.id) ? `${inFolder(current.id)} in this folder` : 'Empty: use 📁 on a lesson to add it here.'),
-        el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: async () => {
-          const saved = await editFolderDialog(current);
-          if (saved) { Object.assign(current, saved); changed(); }
-        } }, '✎ Rename / colour'),
-        el('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-discard', onclick: async () => {
-          const ok = await confirmDialog(el('p', null, `Delete the folder "${current.name}"? The ${inFolder(current.id)} lesson(s) in it stay on the Lessons page.`), { title: 'Delete folder', ok: 'Delete folder', danger: true });
-          if (!ok) return;
-          try {
-            await api(`/lesson-folders/${current.id}`, { method: 'DELETE' });
-          } catch { toast('Could not delete the folder. Check your connection.', 'err'); return; }
-          folders.splice(folders.indexOf(current), 1);
-          for (const l of list) l.folders = l.folders.filter(x => x !== current.id);
-          f.folder = null;
-          changed();
-        } }, '🗑 Delete folder')) : '');
-  }
-  const nextColor = () => { const used = new Set(folders.map(x => x.color)); return FOLDER_COLORS.find(c => !used.has(c)); };
-  async function pickFolders(l: LessonSummary) {
-    const ids = await chooseFoldersDialog(l, l.folders, folders);
-    if (ids) { l.folders = ids; toast('Folders saved.', 'ok'); }
-    changed(); // a folder may have been made in the dialog
-  }
-
-  const counts = (show: Show) => list.filter(l => show === 'all' || l.kind === show).length;
-  const seg = <T>(label: string, items: Array<[T, string]>, cur: T, set: (v: T) => void) => el('div', { class: 'filter' },
-    el('span', { class: 'filter-label' }, label),
-    el('div', { class: 'seg', role: 'group', 'aria-label': label }, items.map(([v, text]) => el('button', {
-      type: 'button', class: `seg-btn${cur === v ? ' on' : ''}`, 'aria-pressed': String(cur === v), onclick: () => { set(v); changed(); }
-    }, text))));
-
-  function drawFilters() {
-    filters.replaceChildren(
-      seg<Show>('Show', [['all', `All (${counts('all')})`], ['lesson', `Lessons (${counts('lesson')})`], ['reference', `Reference (${counts('reference')})`]], f.show, v => { f.show = v; }),
-      seg<boolean>('Favourites', [[false, 'All'], [true, `★ Favourites (${list.filter(l => l.favorite).length})`]], f.fav, v => { f.fav = v; }),
-      seg<string | null>('Skill', [[null, 'All'], ...skills.map(s => [s, cap(s)] as [string, string])], f.skill, v => { f.skill = v; }),
-      seg<number>('When', WHEN, f.when, v => { f.when = v; }),
-      f.show !== 'reference' && weeks.length > 1 ? seg<string | null>('Study week', [[null, 'All'], ...weeks.map(w => [w, cap(w)] as [string, string])], f.week, v => { f.week = v; }) : '',
-      f.show !== 'reference' ? el('div', { class: 'filter' }, el('span', { class: 'filter-label' }, 'Days'), el('div', { class: 'day-range' }, fromIn, el('span', { class: 'muted' }, '–'), toIn)) : '',
-      seg<Sort>('Sort', SORTS, f.sort, v => { f.sort = v; }));
-  }
+  page.append(el('div', { class: 'toolbar' }, search), status, body);
+  // a section folded or opened by hand stays that way while the page is open (redraws after a star or a search)
+  const folded = new Map<Block, boolean>();
 
   const item = (l: LessonSummary) => {
     const fresh = ageDays(l.createdAt) <= 3 ? el('span', { class: 'pill-new' }, 'New')
       : ageDays(l.updatedAt) <= 3 ? el('span', { class: 'pill-new updated' }, 'Updated') : null;
-    const when = l.kind === 'reference' ? `Updated ${shortDate(localIso(new Date(l.updatedAt)))}` : l.date ? shortDate(l.date) : null;
+    const when = l.archived ? `Archived ${l.archivedAt ? shortDate(localIso(new Date(l.archivedAt))) : ''}`.trim()
+      : l.kind === 'reference' ? `Updated ${shortDate(localIso(new Date(l.updatedAt)))}` : l.date ? shortDate(l.date) : null;
     // the title link covers the whole card (CSS), so the star can be a real button on top of it
-    const mine = l.folders.map(folderOf).filter((x): x is LessonFolder => !!x);
-    return el('div', { class: `lesson-item${l.favorite ? ' is-fav' : ''}${mine.length ? ` has-folder fc-${mine[0]!.color}` : ''}`, 'data-lesson-id': l.id },
-      favButton(l.id, l.favorite, on => { l.favorite = on; drawFilters(); draw(); }),
-      el('button', { type: 'button', class: 'folder-btn', title: 'Put in a folder', 'aria-label': `Folders for ${l.title}`, onclick: (e: Event) => { e.stopPropagation(); void pickFolders(l); } }, '📁'),
-      el('div', { class: 'lesson-item-top' }, l.day !== null ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null,
-        el('a', { class: 'lesson-link', href: `#/lesson/${encodeURIComponent(l.id)}` }, el('b', null, l.title)), skillTag(l.skill), fresh),
+    return el('div', { class: `lesson-item${l.favorite ? ' is-fav' : ''}${l.pinned ? ' is-pinned' : ''}`, 'data-lesson-id': l.id },
+      favButton(l.id, l.favorite, on => { l.favorite = on; draw(); }),
+      el('div', { class: 'lesson-item-top' }, l.pinned ? el('span', { class: 'pin', title: 'Pinned' }, '📌') : null, l.day !== null ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null,
+        el('a', { class: 'lesson-link', href: `#/lesson/${encodeURIComponent(l.id)}` }, el('b', null, l.title)), skillTag(l.skill), l.archived ? null : fresh),
       l.summary ? el('div', { class: 'muted lesson-item-sum' }, l.summary) : null,
-      when ? el('div', { class: 'lesson-item-date' }, when) : null,
-      mine.length ? el('div', { class: 'lesson-item-folders' }, mine.map(x => folderChip(x))) : null);
+      l.archived && l.replacedBy ? el('div', { class: 'lesson-item-date' }, `Replaced by → ${titleOf.get(l.replacedBy) ?? l.replacedBy}`) : null,
+      when ? el('div', { class: 'lesson-item-date' }, when) : null);
   };
 
-  function matches(l: LessonSummary): boolean {
-    const q = search.value.trim().toLowerCase();
-    if (q && !`${l.title} ${l.summary ?? ''} ${l.week ?? ''} ${l.skill ?? ''} day ${l.day ?? ''}`.toLowerCase().includes(q)) return false;
-    if (f.show !== 'all' && l.kind !== f.show) return false;
-    if (f.fav && !l.favorite) return false;
-    if (f.folder && !l.folders.includes(f.folder)) return false;
-    if (f.skill && l.skill !== f.skill) return false;
-    if (f.when) {
-      const since = localIso(new Date(Date.now() - (f.when - 1) * DAY_MS));
-      if (whenOf(l) < since) return false;
-    }
-    // a study week and a day range pick lessons; reference pages have neither
-    if ((f.week || f.from !== null || f.to !== null) && l.kind === 'reference') return false;
-    if (f.week && l.week !== f.week) return false;
-    if (f.from !== null && (l.day === null || l.day < f.from)) return false;
-    if (f.to !== null && (l.day === null || l.day > f.to)) return false;
-    return true;
+  /** one foldable section; its pages under their group sub-headings (pages without a group first) */
+  function sectionBox(block: Block, pages: LessonSummary[]): HTMLElement {
+    const groups = new Map<string, LessonSummary[]>();
+    for (const l of pages) { const g = l.group ?? ''; groups.set(g, [...(groups.get(g) ?? []), l]); }
+    const ungrouped = groups.get('') ?? [];
+    groups.delete('');
+    const box = el('details', { class: `lesson-block block-${block}`, 'data-block': block },
+      el('summary', null, el('h2', { class: 'section-title' }, `${BLOCK_ICON[block]} ${BLOCK_TITLE[block]}`, el('span', { class: 'block-count' }, String(pages.length)))),
+      block === 'unsorted' ? el('p', { class: 'muted block-note' }, 'Pages Claude has not put in a section yet.') : null,
+      ungrouped.length ? el('div', { class: 'lesson-grid' }, ungrouped.map(item)) : null,
+      [...groups.entries()].map(([g, ls]) => el('div', { class: 'lesson-day' }, el('h3', { class: 'lesson-day-title' }, g), el('div', { class: 'lesson-grid' }, ls.map(item)))));
+    box.open = !(folded.get(block) ?? FOLDED_AT_FIRST.has(block));
+    box.addEventListener('toggle', () => folded.set(block, !box.open));
+    return box;
+  }
+
+  function matches(l: LessonSummary, q: string): boolean {
+    return `${l.title} ${l.summary ?? ''} ${l.week ?? ''} ${l.skill ?? ''} ${l.group ?? ''} day ${l.day ?? ''}`.toLowerCase().includes(q);
   }
 
   function draw() {
-    const shown = list.filter(matches);
-    const dir = f.sort === 'old' ? 1 : -1;
-    const byWhen = (a: LessonSummary, b: LessonSummary) => dir * (whenOf(a).localeCompare(whenOf(b)) || ((a.day ?? 0) - (b.day ?? 0)) || a.title.localeCompare(b.title));
-    const byTitle = (a: LessonSummary, b: LessonSummary) => a.title.localeCompare(b.title, 'en', { numeric: true });
-    const refs = shown.filter(l => l.kind === 'reference').sort(f.sort === 'az' ? byTitle : byWhen);
-    const lessons = shown.filter(l => l.kind === 'lesson');
-    const active = f.folder || f.show !== 'all' || f.fav || f.skill || f.week || f.when || f.from !== null || f.to !== null || search.value.trim();
-    const n = [f.show !== 'all', f.fav, f.skill, f.week, f.when, f.from !== null || f.to !== null, f.sort !== 'new'].filter(Boolean).length;
-    toggle.textContent = n ? `⚙ Filters (${n})` : '⚙ Filters';
-    status.replaceChildren(active ? `Showing ${shown.length} of ${list.length}` : `${list.length} pages`,
-      active ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => {
-        Object.assign(f, { folder: null, show: 'all', fav: false, skill: null, week: null, when: 0, from: null, to: null });
-        search.value = ''; fromIn.value = ''; toIn.value = '';
-        changed();
-      } }, '✕ Clear filters') : '');
-
-    const sections: HTMLElement[] = [];
-    // quick access: the starred pages first, while nothing is filtered (they also stay in their own place below)
-    const favs = list.filter(l => l.favorite).sort(f.sort === 'az' ? byTitle : byWhen);
-    if (!active && favs.length) sections.push(el('section', { class: 'dash-section fav-section' }, el('h2', { class: 'section-title' }, '★ Favourites'), el('div', { class: 'lesson-grid' }, favs.map(item))));
-    if (refs.length) sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, '📌 Reference'), el('div', { class: 'lesson-grid' }, refs.map(item))));
-    if (f.sort === 'az') {
-      if (lessons.length) sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, 'Lessons'), el('div', { class: 'lesson-grid' }, [...lessons].sort(byTitle).map(item))));
-    } else {
-      // weeks in time order (newest or oldest first), days inside them the same way
-      const weeksOf = new Map<string, LessonSummary[]>();
-      for (const l of [...lessons].sort(byWhen)) { const w = l.week ? `${cap(l.week)} week` : 'Other lessons'; weeksOf.set(w, [...(weeksOf.get(w) ?? []), l]); }
-      for (const [w, ls] of weeksOf) {
-        const days = new Map<string, LessonSummary[]>();
-        for (const l of ls) { const d = l.day !== null ? `Day ${l.day}${l.date ? ` · ${shortDate(l.date)}` : ''}` : 'No day'; days.set(d, [...(days.get(d) ?? []), l]); }
-        sections.push(el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, w),
-          [...days.entries()].map(([d, dl]) => el('div', { class: 'lesson-day' }, el('h3', { class: 'lesson-day-title' }, d), el('div', { class: 'lesson-grid' }, dl.map(item))))));
+    const q = search.value.trim().toLowerCase();
+    if (q) {
+      // a search looks through every shown page (folded sections too) and lists the matches in one grid
+      const hits = shown.filter(l => matches(l, q)).sort(compareIn('history'));
+      status.replaceChildren(`Showing ${hits.length} of ${shown.length}`,
+        el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { search.value = ''; draw(); } }, '✕ Clear search'));
+      body.replaceChildren(hits.length ? el('div', { class: 'lesson-grid' }, hits.map(item))
+        : el('div', { class: 'empty' }, el('h3', null, 'Nothing matches'), el('p', null, 'Try another word.')));
+      return;
+    }
+    status.replaceChildren(`${shown.length} pages`);
+    const parts: HTMLElement[] = [];
+    // pinned pages (e.g. "Start here") lead the first section, wherever they are filed
+    const pinned = shown.filter(l => l.pinned).sort(compareIn('start'));
+    for (const block of BLOCKS) {
+      const pages = shown.filter(l => !l.pinned && blockOf(l) === block).sort(compareIn(block));
+      const list = block === 'start' ? [...pinned, ...pages] : pages;
+      if (list.length) parts.push(sectionBox(block, list));
+      // quick access to the starred pages, right after Start here
+      if (block === 'start') {
+        const favs = shown.filter(l => l.favorite).sort((a, b) => a.title.localeCompare(b.title, 'en', { numeric: true }));
+        if (favs.length) parts.push(el('section', { class: 'dash-section fav-section' }, el('h2', { class: 'section-title' }, '★ Favourites'), el('div', { class: 'lesson-grid' }, favs.map(item))));
       }
     }
-    body.replaceChildren(...(sections.length ? sections : [f.folder && !inFolder(f.folder)
-      ? el('div', { class: 'empty' }, el('h3', null, 'This folder is empty'), el('p', null, 'Open 📚 All lessons and tap 📁 on a lesson to put it here.'))
-      : el('div', { class: 'empty' }, el('h3', null, 'Nothing matches'), el('p', null, 'Try another filter, or clear them.'))]));
+    if (archived.length) {
+      const toggle = el('button', { type: 'button', class: 'btn btn-ghost btn-sm archive-toggle', 'aria-expanded': String(showArchive), onclick: () => {
+        showArchive = !showArchive;
+        history.replaceState(null, '', showArchive ? '#/lessons?archive=1' : '#/lessons');
+        draw();
+        if (showArchive) document.querySelector('.archive-block')?.scrollIntoView({ block: 'start' });
+      } }, showArchive ? `Hide archive (${archived.length})` : `Show archive (${archived.length})`);
+      parts.push(el('div', { class: 'archive-row' }, toggle));
+      if (showArchive) parts.push(el('section', { class: 'dash-section archive-block' },
+        el('h2', { class: 'section-title' }, '🗄 Archive'),
+        el('p', { class: 'muted block-note' }, 'Old and duplicate pages. They still open; each one can be restored from its page.'),
+        el('div', { class: 'lesson-grid' }, archived.map(item))));
+    }
+    body.replaceChildren(...parts);
   }
 
-  function changed() { writeLessonFilter(f); drawFolders(); drawFilters(); draw(); }
-  const readDays = () => {
-    const n = (i: HTMLInputElement) => { const v = i.value.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660)).replace(/\D/g, ''); return v ? Number(v) : null; };
-    f.from = n(fromIn); f.to = n(toIn);
-    writeLessonFilter(f); draw();
-  };
-  fromIn.addEventListener('input', readDays);
-  toIn.addEventListener('input', readDays);
   search.addEventListener('input', draw);
-  drawFolders();
-  drawFilters();
   draw();
+  if (showArchive) document.querySelector('.archive-block')?.scrollIntoView({ block: 'start' });
 }
 
 function section(s: LessonSection): HTMLElement {
@@ -280,25 +184,42 @@ function section(s: LessonSection): HTMLElement {
     s.tip ? el('div', { class: 'lesson-tip', html: mdRich(s.tip) }) : null);
 }
 
+/** "This page is archived · Replaced by → …" with a Restore button */
+function archivedBanner(v: LessonView, restored: () => void): HTMLElement {
+  const p = v.placement;
+  const restore = el('button', { type: 'button', class: 'btn btn-sm', onclick: async () => {
+    restore.disabled = true;
+    try {
+      await api(`/lessons/${encodeURIComponent(v.lesson.id)}/archive`, { method: 'PUT', body: { archived: false } });
+      toast('Restored: the page is back on the Lessons page.', 'ok');
+      restored();
+    } catch {
+      restore.disabled = false;
+      toast('Could not restore the page. Check your connection.', 'err');
+    }
+  } }, '↺ Restore');
+  return el('div', { class: 'archived-banner', role: 'note' },
+    el('div', null,
+      el('b', null, `🗄 Archived${p.archivedAt ? ` on ${new Date(p.archivedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}.`), ' ',
+      p.replacedBy ? el('span', null, 'Replaced by → ', el('a', { href: `#/lesson/${encodeURIComponent(p.replacedBy)}` }, v.replacedByTitle ?? p.replacedBy))
+        : el('span', { class: 'muted' }, 'This page is no longer on the Lessons page.')),
+    restore);
+}
+
 export async function mountLesson(root: HTMLElement, id: string): Promise<void> {
-  const [v, folders] = await Promise.all([api<LessonView>(`/lessons/${encodeURIComponent(id)}`), api<LessonFolder[]>('/lesson-folders')]);
+  const v = await api<LessonView>(`/lessons/${encodeURIComponent(id)}`);
   const l = v.lesson;
-  const chips = el('div', { class: 'lesson-item-folders' });
-  let mine = [...v.folders];
-  const drawChips = () => chips.replaceChildren(...folders.filter(x => mine.includes(x.id)).map(x => el('a', { href: `#/lessons?folder=${x.id}`, class: 'folder-link' }, folderChip(x))));
-  drawChips();
-  const folderButton = el('button', { type: 'button', class: 'btn btn-sm lesson-folder-btn', onclick: async () => {
-    const ids = await chooseFoldersDialog({ id: l.id, title: l.title }, mine, folders);
-    if (ids) { mine = ids; drawChips(); toast('Folders saved.', 'ok'); }
-  } }, '📁 Folders');
+  const place = v.placement.section && v.placement.section !== 'hidden' ? LESSON_PLACE_TITLES[v.placement.section] : null;
+  const banner: HTMLElement | null = v.placement.archived ? archivedBanner(v, () => banner?.remove()) : null;
+  const head = el('header', { class: 'lesson-head' },
+    el('div', { class: 'badges' }, l.day !== undefined ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null, place ? el('span', { class: 'badge' }, place) : null,
+      v.placement.group ? el('span', { class: 'badge' }, v.placement.group) : null, skillTag(l.skill ?? null)),
+    el('div', { class: 'lesson-title-row' }, el('h1', null, l.title), favButton(l.id, v.favorite, () => {})),
+    l.summary ? el('p', { class: 'lesson-summary' }, l.summary) : null,
+    el('small', { class: 'muted' }, `Updated ${fmtDate(v.updatedAt)}`));
   root.append(appHeader('Lesson', true), el('div', { class: 'page lesson-page' },
-    el('a', { class: 'back-link', href: '#/lessons' }, '← All lessons'),
-    el('header', { class: 'lesson-head' },
-      el('div', { class: 'badges' }, l.day !== undefined ? el('span', { class: 'day-pill' }, `Day ${l.day}`) : null, l.kind === 'reference' ? el('span', { class: 'badge' }, '📌 Reference') : null, skillTag(l.skill ?? null), l.week ? el('span', { class: 'badge' }, `${cap(l.week)} week`) : null),
-      el('div', { class: 'lesson-title-row' }, el('h1', null, l.title), favButton(l.id, v.favorite, () => {})),
-      el('div', { class: 'lesson-folder-row' }, folderButton, chips),
-      l.summary ? el('p', { class: 'lesson-summary' }, l.summary) : null,
-      el('small', { class: 'muted' }, `Updated ${fmtDate(v.updatedAt)}`)),
+    el('a', { class: 'back-link', href: v.placement.archived ? '#/lessons?archive=1' : '#/lessons' }, '← All lessons'),
+    banner, head,
     l.sections.map(section),
     v.tests.length || v.vocabularySets.length ? el('section', { class: 'card lesson-links' },
       el('h3', { class: 'card-title' }, 'Practise this'),

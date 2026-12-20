@@ -1,5 +1,5 @@
 /* Website API for lessons, the vocabulary bank and the mistakes log (Phase 8). Mounted behind the login. */
-import { BlockPatch, LessonFavoriteBody, LessonFoldersBody, MISTAKE_CATEGORIES, MistakePatch, MistakeReviewBody, TodayQuery, WordPatch, type MistakeCategory } from '@ielts/shared';
+import { BlockPatch, LessonArchiveBody, LessonFavoriteBody, LessonFoldersBody, MISTAKE_CATEGORIES, MistakePatch, MistakeReviewBody, TodayQuery, WordPatch, type MistakeCategory } from '@ielts/shared';
 import { getPlan, today, updateBlock } from './plan';
 import type { Router } from 'express';
 import { z } from 'zod';
@@ -9,7 +9,8 @@ import { createFolder, deleteFolder, listFolders, setLessonFolders, updateFolder
 import { listMastery } from './mastery';
 import { isUuid } from '../attempts/service';
 import { makeQuiz } from './vocab-quiz';
-import { getLesson, getVocabSet, listLessons, setLessonFavorite, listMistakes, listVocabSets, reviewMistake, updateMistake, updateWord } from './store';
+import { getLesson, getVocabSet, listLessons, setLessonArchived, setLessonFavorite, listMistakes, listVocabSets, reviewMistake, updateMistake, updateWord } from './store';
+import { getExam } from './exam';
 
 const MistakeQuery = z.strictObject({
   category: z.enum(MISTAKE_CATEGORIES).optional(),
@@ -25,11 +26,20 @@ export function mountStudyRoutes(api: Router, db: Db): void {
   /* ---------- mastery ladders (Phase 12) ---------- */
   api.get('/mastery', async (_req, res) => { res.json(await listMastery(db)); });
 
-  api.get('/lessons', async (_req, res) => { res.json(await listLessons(db)); });
+  /* ---------- the exam: date, targets, current level (Phase 17) ---------- */
+  api.get('/exam', async (_req, res) => { res.json(await getExam(db)); });
+
+  // archived pages too: the page keeps them behind "Show archive"
+  api.get('/lessons', async (_req, res) => { res.json(await listLessons(db, { includeArchived: true })); });
   api.get('/lessons/:id', async (req, res) => {
     const v = await getLesson(db, req.params.id);
     if (!v) throw notFound('Lesson not found');
     res.json(v);
+  });
+  api.put('/lessons/:id/archive', async (req, res) => {
+    const { archived } = LessonArchiveBody.parse(req.body ?? {});
+    if (!(await setLessonArchived(db, req.params.id, archived))) throw notFound('Lesson not found');
+    res.json({ ok: true, archived });
   });
   api.put('/lessons/:id/favorite', async (req, res) => {
     const { favorite } = LessonFavoriteBody.parse(req.body ?? {});

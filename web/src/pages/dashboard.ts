@@ -1,49 +1,84 @@
 /*
- * #/ — what is still to do: Today (study plan), Mastery, attempts in progress, tests not finished yet.
- * Finished tests and every result live on the Done page (#/done) so the two do not mix.
+ * #/ — the dashboard (Phase 17, spec v1 §5). The first screen holds only: the countdown to the exam (+ pinned pages
+ * such as "Start here"), Today (today's plan blocks), and the current level per skill with the target.
+ * Everything else folds into one line each below: tests in progress, new feedback, tests to do.
+ * Finished tests and every result live on the Done page (#/done); charts on History.
  */
-import type { AttemptSummary, DashboardResponse, TestListItem } from '@ielts/shared';
+import { EXAM_SKILLS, type AttemptSummary, type DashboardResponse, type ExamInfo, type ExamSkill, type LessonSummary, type TestListItem } from '@ielts/shared';
 import { api } from '../lib/api';
 import { el } from '../lib/dom';
-import { daysUntil, fmtDate, fmtDay } from '../lib/format';
+import { calendarDaysUntil, daysUntil, fmtDate, fmtDay } from '../lib/format';
 import { confirmDialog, toast } from '../lib/ui';
 import { appHeader, fmtBandValue, kindBadge, skillBadge, timeText } from './common';
-import { masteryCard } from './mastery';
 import { todayCard } from './plan';
 
+const SKILL_NAME: Record<ExamSkill, string> = { listening: 'Listening', reading: 'Reading', writing: 'Writing', speaking: 'Speaking' };
+
 export async function mountDashboard(root: HTMLElement): Promise<void> {
-  const d = await api<DashboardResponse>('/dashboard');
-  const page = el('div', { class: 'page' });
-  root.append(appHeader('What is still to do'), page);
-  const [today, mastery] = await Promise.all([todayCard(), masteryCard()]);
+  const [d, exam, lessons, today] = await Promise.all([
+    api<DashboardResponse>('/dashboard'), api<ExamInfo>('/exam'), api<LessonSummary[]>('/lessons'), todayCard()]);
+  const page = el('div', { class: 'page dash' });
+  root.append(appHeader('Dashboard'), page);
+
+  const pinned = lessons.filter(l => l.pinned && !l.archived && l.section !== 'hidden');
+  page.append(countdownCard(exam, pinned));
   if (today) page.appendChild(today);
-  if (mastery) page.appendChild(mastery);
+  page.appendChild(levelCard(exam));
 
+  // below the first screen: one folded line each
   const toDo = d.assigned.filter(t => !t.inProgressAttemptId);
-  page.appendChild(el('section', { class: 'stats' },
-    stat('To do', String(toDo.length), `${toDo.filter(t => t.kind === 'homework').length} homework`),
-    stat('In progress', String(d.inProgress.length), d.inProgress[0] ? `Last: ${fmtDate(d.inProgress[0].updatedAt)}` : 'Nothing started'),
-    stat('Done', String(d.doneCount), 'See the Done page', '#/done'),
-    stat('Feedback ready', String(d.feedbackReady), 'Marked by Claude', '#/done')));
-
-  if (d.newFeedback.length) {
-    page.appendChild(section('New feedback from Claude', el('ul', { class: 'plain-list fb-new' }, d.newFeedback.map(a => el('li', null,
+  const fold = (cls: string, title: string, count: number, body: () => HTMLElement, open = false) => count
+    ? el('details', { class: `dash-fold ${cls}`, ...(open ? { open: true } : {}) }, el('summary', null, `${title} (${count})`), body()) : null;
+  page.append(...[
+    fold('fold-progress', 'Continue where you left off', d.inProgress.length, () => {
+      const grid = el('div', { class: 'card-grid' });
+      // after a discard the whole page is drawn again: the test goes back to "To do"
+      grid.append(...d.inProgress.map(a => inProgressCard(a, async () => {
+        if (await discardAttempt(a)) { root.replaceChildren(); await mountDashboard(root); }
+      })));
+      return grid;
+    }),
+    fold('fold-feedback', 'New feedback from Claude', d.newFeedback.length, () => el('ul', { class: 'plain-list fb-new' }, d.newFeedback.map(a => el('li', null,
       el('a', { href: `#/result/${a.id}` }, el('b', null, a.title)), ' ', skillBadge(a.skill),
-      ` · band ${fmtBandValue(a.feedbackBand ?? a.autoScore?.band)} · ${fmtDate(a.submittedAt)}`)))));
+      ` · band ${fmtBandValue(a.feedbackBand ?? a.autoScore?.band)} · ${fmtDate(a.submittedAt)}`)))),
+    fold('fold-todo', 'Tests to do', toDo.length, () => el('div', { class: 'card-grid' }, toDo.map(testCard)))
+  ].filter((x): x is HTMLDetailsElement => !!x));
+  page.appendChild(el('p', { class: 'dash-links muted' },
+    el('a', { href: '#/done' }, `✓ Done (${d.doneCount})`), ' · ', el('a', { href: '#/history' }, '📈 Progress charts'), ' · ', el('a', { href: '#/import' }, '＋ Import a test')));
+}
+
+/** "IELTS Academic · Sat 23 Jan 2027 · 34 days left", and the pinned pages (e.g. 📌 Start here) */
+function countdownCard(exam: ExamInfo, pinned: LessonSummary[]): HTMLElement {
+  const name = exam.name ?? 'IELTS';
+  let main: HTMLElement;
+  if (exam.testDate) {
+    const n = calendarDaysUntil(exam.testDate);
+    const left = n > 1 ? `${n} days left` : n === 1 ? 'tomorrow' : n === 0 ? 'today' : 'done';
+    main = el('div', { class: 'countdown-main' },
+      el('span', { class: 'countdown-days' }, n > 1 ? String(n) : n === 1 ? '1' : n === 0 ? '0' : '✓'),
+      el('div', null, el('b', null, `${name} · ${fmtDay(exam.testDate)} ${exam.testDate.slice(0, 4)}`), el('div', { class: 'muted' }, n > 1 ? left : `The test is ${left}.`)));
+  } else {
+    main = el('div', { class: 'countdown-main' }, el('div', null, el('b', null, name), el('div', { class: 'muted' }, 'No test date yet: ask Claude to set it (set_exam).')));
   }
-  if (d.inProgress.length) {
-    const grid = el('div', { class: 'card-grid' });
-    // after a discard the whole page is drawn again: the test goes back to "To do"
-    grid.append(...d.inProgress.map(a => inProgressCard(a, async () => {
-      if (await discardAttempt(a)) { root.replaceChildren(); await mountDashboard(root); }
-    })));
-    page.appendChild(section('Continue where you left off', grid));
-  }
-  page.appendChild(section('To do',
-    toDo.length
-      ? el('div', { class: 'card-grid' }, toDo.map(testCard))
-      : el('div', { class: 'empty' }, el('h3', null, 'Nothing left to do'), el('p', null, 'Tests that Claude uploads appear here. Finished tests are on the Done page.'),
-        el('div', { class: 'row-actions center' }, el('a', { class: 'btn', href: '#/done' }, '✓ Done page'), el('a', { class: 'btn btn-primary', href: '#/import' }, '＋ Import a test')))));
+  return el('section', { class: 'card countdown-card' }, main,
+    pinned.length ? el('div', { class: 'pinned-links' }, pinned.map(l => el('a', { class: 'btn btn-sm', href: `#/lesson/${encodeURIComponent(l.id)}` }, `📌 ${l.title}`))) : null);
+}
+
+/** four small numbers (the latest real result per skill, with its date) and the target line */
+function levelCard(exam: ExamInfo): HTMLElement {
+  const t = exam.targets;
+  const target = [t.overall !== undefined ? `${fmtBandValue(t.overall)} overall` : null,
+    ...EXAM_SKILLS.filter(s => t[s] !== undefined).map(s => `${SKILL_NAME[s]} ${fmtBandValue(t[s])}`)].filter(Boolean).join(', ');
+  return el('section', { class: 'card level-card' },
+    el('div', { class: 'card-head' }, el('h3', { class: 'card-title' }, 'Current level')),
+    el('div', { class: 'level-grid' }, EXAM_SKILLS.map(s => {
+      const lv = exam.level[s];
+      return el('div', { class: 'level-cell', dataset: { skill: s } },
+        el('div', { class: 'stat-label' }, SKILL_NAME[s]),
+        el('div', { class: 'level-band' }, lv ? fmtBandValue(lv.band) : '–'),
+        el('div', { class: 'stat-sub', title: lv?.source ?? '' }, lv ? new Date(`${lv.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'no result'));
+    })),
+    el('p', { class: 'level-target muted' }, target ? `Target: ${target}` : 'No target yet: ask Claude to set it (set_exam).'));
 }
 
 /** asks first, then deletes an attempt that is still in progress; true when it was deleted */
@@ -63,10 +98,7 @@ export async function discardAttempt(a: Pick<AttemptSummary, 'id' | 'title' | 'a
   }
 }
 
-const stat = (label: string, value: string, sub: string, href?: string) =>
-  el(href ? 'a' : 'div', { class: `stat${href ? ' stat-link' : ''}`, ...(href ? { href } : {}) }, el('div', { class: 'stat-label' }, label), el('div', { class: 'stat-value' }, value), el('div', { class: 'stat-sub' }, sub));
 
-const section = (title: string, body: HTMLElement) => el('section', { class: 'dash-section' }, el('h2', { class: 'section-title' }, title), body);
 
 export function dueBadge(due: string | null): HTMLElement | null {
   if (!due) return null;

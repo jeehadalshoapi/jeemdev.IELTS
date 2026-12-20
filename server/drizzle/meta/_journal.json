@@ -85,6 +85,13 @@
       "when": 1796557496761,
       "tag": "0011_lesson_folders",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797783847062,
+      "tag": "0012_lesson_places_exam",
+      "breakpoints": true
     }
   ]
 }

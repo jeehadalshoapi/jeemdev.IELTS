@@ -37,3 +37,10 @@ export function daysUntil(isoDate: string): number {
   const due = new Date(`${isoDate}T23:59:59`).getTime();
   return Math.ceil((due - Date.now()) / 86400_000);
 }
+
+/** whole calendar days from today (the browser's date) to a date: tomorrow = 1, today = 0 */
+export function calendarDaysUntil(isoDate: string): number {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const now = new Date();
+  return Math.round((Date.UTC(y!, m! - 1, d!) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400_000);
+}

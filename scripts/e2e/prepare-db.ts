@@ -12,7 +12,8 @@ import { FileStore } from '../../server/src/files/store';
 import { sanitizeSvg } from '../../server/src/files/svg';
 import { recordMasteryAttempt, upsertSteps } from '../../server/src/study/mastery';
 import { setPlan } from '../../server/src/study/plan';
-import { addMistakes, recordVocabResult, saveLesson, upsertVocabSet } from '../../server/src/study/store';
+import { addMistakes, recordVocabResult, saveLesson, updateLesson, upsertVocabSet } from '../../server/src/study/store';
+import { setExam } from '../../server/src/study/exam';
 import { seedSample } from '../../server/src/seed';
 import { createTest } from '../../server/src/tests/repository';
 
@@ -222,6 +223,30 @@ const dictation = await createTest(d.db, {
 const abandoned = await createTest(d.db, { ...exampleTestForType('tfng'), title: 'Started by mistake (e2e)' }, { source: 'claude' });
 const abandonedAttempt = await createAttempt(d.db, abandoned.id, 'exam');
 await saveAttempt(d.db, abandonedAttempt, { answers: { q1: 'TRUE' } }, 'e2e');
+
+// Phase 17: the Lessons page sections (a pinned "Start here", guides in a manual order, Course history with groups,
+// a hidden page, an archived duplicate, one page not sorted yet), the exam (countdown, level, target), a busy day
+await saveLesson(d.db, { id: 'start-here', section: 'start', pinned: true, kind: 'reference', skill: 'general', title: 'Start here', summary: 'Test date, this week, top mistakes.', sections: [{ markdown: 'Read me first.' }] }, 'create');
+await saveLesson(d.db, { id: 'ref-site-organization', section: 'hidden', kind: 'reference', title: 'How the site is organised', sections: [{ markdown: 'Rules for Claude.' }] }, 'create');
+await updateLesson(d.db, 'ref-speaking', { section: 'guides', order: 1 });
+await updateLesson(d.db, 'tfng-rules', { section: 'guides', order: 2 });
+await updateLesson(d.db, 'day3-tfng', { section: 'history', group: 'Foundation (Days 1–15)' });
+await updateLesson(d.db, 'day9-speaking-part1', { section: 'history', group: 'Foundation (Days 1–15)' });
+await updateLesson(d.db, 'day23-band-6-7-8', { section: 'history', group: 'Writing week (Days 23–27)' });
+// day16-reading-baseline stays without a section: it shows under "Not sorted yet"
+await saveLesson(d.db, { id: 'day3-tfng-copy', section: 'history', group: 'Foundation (Days 1–15)', day: 3, week: 'foundation', skill: 'reading', title: 'Reading: T/F/NG (second copy)', summary: 'Duplicate of Day 3.', sections: [{ markdown: 'Old copy.' }] }, 'create');
+await updateLesson(d.db, 'day3-tfng-copy', { archived: true, replacedBy: 'day3-tfng' });
+await setExam(d.db, { name: 'IELTS Academic', testDate: iso(34), targets: { overall: 6.5, writing: 6 },
+  level: { reading: { band: 6.5, date: iso(-34), source: 'Full test 2' }, listening: { band: 6.5, date: iso(-38) }, writing: { band: 5.5, date: iso(-9) } } });
+await setPlan(d.db, { days: [
+  { day: 25, date: iso(0), title: 'Band 6, 7 and 8', skill: 'writing', notes: 'Two 15-minute blocks.', blocks: [
+    { id: 'd25b1', title: 'Lesson: what separates band 6, 7 and 8', minutes: 15, lessonId: 'day23-band-6-7-8', section: 'main' },
+    { id: 'd25b2', title: 'Writing homework', minutes: 40, testId: writing9.id, section: 'main' },
+    { id: 'd25b3', title: 'Campus map listening', minutes: 10, testId: mapTest.id, section: 'main' },
+    { id: 'd25b4', title: 'Spelling dictation', minutes: 10, section: 'review', note: 'Never-again words.' },
+    { id: 'd25b5', title: 'Grammar drill', minutes: 10, section: 'review' },
+    { id: 'd25b6', title: 'Q1 Opinion: Body 1', minutes: 20, section: 'mastery' }] }
+] });
 
 writeFileSync('.data/e2e/ids.json', JSON.stringify({ sample: SAMPLE, listening: listening.id, writing: writing.id, gallery: gallery.id, drill: drill.id, speaking: speaking.id, essay: essayTest.id, readingMarked, writingMarked, writing9: writing9.id, map: mapTest.id, w1Drill: w1Drill.id, dictation: dictation.id, abandoned: abandoned.id, abandonedAttempt }));
 await d.close();
