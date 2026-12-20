@@ -67,7 +67,7 @@ Each Task 2 question is practised part by part: plan + introduction → Body 1 �
 | `ws-t1` Task 1 | `ws-t1-overviews`, `ws-t1-comparisons` | `ws-t1-<visual>-overview` t1_overview · `ws-t1-<visual>-comparison` t1_comparison (visual = line, table, pies, bars, map) |
 
 - Steps: `upsert_mastery_step` with `kind`, `order` 1–5, `passRule: { "claude": true }`, `lessonId` = the question page, `task` = the pass rule in one line. The method page is `ws-guide` (section `workshop`, order 0).
-- **One test per step**, made when the step is next, with the step's `masteryStepId`, kind `practice`, no due date, title `Workshop Q1 · Body 1`:
+- **One test per step**, with the step's `masteryStepId` (it can be made ahead of time: a test of a locked step stays off my to-do list until the step opens), kind `practice`, no due date, title `Workshop Q1 · Body 1`:
   - plan_intro: `writing_task2` with `mode: "plan_intro"`, `planTimeMin: 3`, `introTimeMin: 7`, `introMinWords: 40`;
   - body1 / body2: `paragraph`, `structure: "PEEL"`, `minWords: 90`; conclusion: `paragraph`, `structure: "free"`, `minWords: 35`;
   - assembled: `writing_task2` essay (`mode: "essay"`). The site fills the box with my passed introduction, bodies and conclusion;

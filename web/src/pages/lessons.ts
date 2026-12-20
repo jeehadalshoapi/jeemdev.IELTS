@@ -210,7 +210,7 @@ function archivedBanner(v: LessonView, restored: () => void): HTMLElement {
 export async function mountLesson(root: HTMLElement, id: string): Promise<void> {
   const v = await api<LessonView>(`/lessons/${encodeURIComponent(id)}`);
   // a Writing Workshop question page (Phase 18): its chain's "My work" panel under the header
-  const chains = v.placement.section === 'workshop' ? (await loadWorkshop()).filter(c => c.lessonId === id) : [];
+  const chains = v.placement.section === 'workshop' ? (await loadWorkshop()).filter(c => c.lessonIds.includes(id)) : [];
   const l = v.lesson;
   const place = v.placement.section && v.placement.section !== 'hidden' ? LESSON_PLACE_TITLES[v.placement.section] : null;
   const banner: HTMLElement | null = v.placement.archived ? archivedBanner(v, () => banner?.remove()) : null;

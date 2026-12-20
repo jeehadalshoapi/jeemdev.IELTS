@@ -672,6 +672,10 @@ describe('Writing Workshop (Phase 18)', () => {
     const planT = await make(plan, 'WS Q1 plan + intro', 'ws-q1-plan');
     const bodyT = await make(exampleTestForType('paragraph'), 'WS Q1 Body 1', 'ws-q1-body1');
     const essayT = await make(essay, 'WS Q1 assembled', 'ws-q1-essay');
+    // tests made ahead of time wait off the to-do list until their step opens
+    const todo = async () => (await json<DashboardResponse>(await me.get('/api/dashboard'))).assigned.map(t => t.id);
+    expect(await todo()).toContain(planT);
+    expect(await todo()).not.toContain(bodyT);
 
     // v1: marked without a verdict (does not count, Claude is told), then not passed
     const v1 = await start(planT);
@@ -687,6 +691,8 @@ describe('Writing Workshop (Phase 18)', () => {
     expect((await callTool(token, 'save_feedback', { attemptId: v2, feedback: { summary: 'Clear position.', passed: true } })).data.mastery).toMatchObject({ stepStatus: 'passed' });
     expect((await callTool(token, 'get_mastery_step', { id: 'ws-q1-body1' })).data.status).toBe('active');
 
+    expect(await todo()).toContain(bodyT);
+    expect(await todo()).not.toContain(essayT);
     // Body 1 shows the passed plan + introduction above the box
     const b1 = await start(bodyT);
     const view = await json<AttemptView>(await me.get(`/api/attempts/${b1}`));
@@ -706,7 +712,7 @@ describe('Writing Workshop (Phase 18)', () => {
     const { chains } = await json<WorkshopResponse>(await me.get('/api/workshop'));
     expect(chains.map(c => c.ladder)).toEqual(['ws-q1']);
     const c = chains[0]!;
-    expect(c).toMatchObject({ lessonId: lesson, lessonTitle: 'Q1 · Opinion · Free public transport', current: 'ws-q1-essay' });
+    expect(c).toMatchObject({ lessonId: lesson, lessonIds: [lesson], lessonTitle: 'Q1 · Opinion · Free public transport', current: 'ws-q1-essay' });
     expect(c.steps[0]!.versions.map(v => [v.version, v.status, v.passed])).toEqual([[1, 'marked', false], [2, 'marked', true]]);
     expect(c.steps[2]!).toMatchObject({ label: 'Assembled essay', inProgressAttemptId: e1, openTestId: essayT });
     expect(c.best.map(p => [p.kind, p.version])).toEqual([['plan_intro', 2], ['body1', 1]]);
@@ -722,5 +728,25 @@ describe('Writing Workshop (Phase 18)', () => {
     expect(one.data.steps[0].versions[1].resultsUrl).toContain(`#/result/${v2}`);
     expect(one.data.best).toHaveLength(2);
     expect((await callTool(token, 'get_workshop', { chain: 'nope' })).text).toContain('Chains: ws-q1');
+  });
+  it('Task 1 track: a comparison builds on its own visual\'s overview only; one chain shows on both question pages', async () => {
+    const step = (id: string, order: number, kind: string, lessonId: string) => ({ id, ladder: 'ws-t1', ladderTitle: 'Task 1', order, title: id, kind, lessonId, passRule: { claude: true } });
+    await callTool(token, 'upsert_mastery_step', { steps: [step('t1-line-ov', 1, 't1_overview', 'ws-t1-overviews'), step('t1-line-cmp', 2, 't1_comparison', 'ws-t1-comparisons'), step('t1-table-ov', 3, 't1_overview', 'ws-t1-overviews'), step('t1-table-cmp', 4, 't1_comparison', 'ws-t1-comparisons')] });
+    const task1 = exampleTestForType('writing_task1');
+    const pass = async (stepId: string, text: string) => {
+      const t = (await callTool(token, 'create_test', { test: { ...task1, title: stepId, masteryStepId: stepId } })).data.id as string;
+      const id = await start(t);
+      await write(id, { w1: text });
+      await callTool(token, 'save_feedback', { attemptId: id, feedback: { summary: 'ok', passed: true } });
+      return t;
+    };
+    await pass('t1-line-ov', 'Line overview.');
+    await pass('t1-line-cmp', 'Line comparison.');
+    await pass('t1-table-ov', 'Table overview.');
+    const cmp = (await callTool(token, 'create_test', { test: { ...task1, title: 'table cmp', masteryStepId: 't1-table-cmp' } })).data.id as string;
+    const view = await json<AttemptView>(await me.get(`/api/attempts/${await start(cmp)}`));
+    expect(view.workshop!.parts.map(p => p.text)).toEqual(['Table overview.']);
+    const { chains } = await json<WorkshopResponse>(await me.get('/api/workshop'));
+    expect(chains.find(c => c.ladder === 'ws-t1')!.lessonIds).toEqual(['ws-t1-overviews', 'ws-t1-comparisons']);
   });
 });

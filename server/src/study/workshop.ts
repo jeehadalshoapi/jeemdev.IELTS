@@ -102,6 +102,7 @@ export async function listWorkshop(db: Db, ladder?: string): Promise<WorkshopCha
     return {
       ladder: code, ladderTitle: rows.find(r => r.ladderTitle)?.ladderTitle ?? null,
       lessonId, lessonTitle: lessonId ? lessonTitles.get(lessonId) ?? null : null,
+      lessonIds: [...new Set(rows.map(r => r.lessonId).filter((x): x is string => !!x))],
       steps, current: (steps.find(s => s.status === 'recheck') ?? steps.find(s => s.status === 'active'))?.id ?? null,
       best, latestNote
     };
@@ -116,9 +117,13 @@ export async function workshopContext(db: Db, content: TestContent): Promise<Wor
   if (!step || !isWorkshopKind(step.kind)) return null;
   const [chain] = await listWorkshop(db, step.ladder);
   if (!chain) return null;
-  const parts = chain.steps
-    .filter(s => s.order < step.order && s.kind && ESSAY_PARTS.includes(s.kind))
-    .flatMap(s => { const v = latestPassed(s); return v ? [partOf(s, v)] : []; });
+  const before = chain.steps.filter(s => s.order < step.order);
+  // Task 1: a comparison paragraph builds on the overview of the same visual (the step just before it); an overview on nothing.
+  // Task 2: every earlier part of the essay.
+  const builtOn = step.kind === 't1_comparison' ? before.filter(s => s.kind === 't1_overview').slice(-1)
+    : step.kind === 't1_overview' ? []
+      : before.filter(s => s.kind && ESSAY_PARTS.includes(s.kind) && s.kind !== 't1_overview' && s.kind !== 't1_comparison');
+  const parts = builtOn.flatMap(s => { const v = latestPassed(s); return v ? [partOf(s, v)] : []; });
   return { ladder: chain.ladder, ladderTitle: chain.ladderTitle, step: { id: step.id, kind: step.kind, title: step.title }, parts };
 }
 

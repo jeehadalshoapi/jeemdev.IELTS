@@ -74,6 +74,8 @@ export interface WorkshopChain {
   /** the question page (a lesson in section "workshop") */
   lessonId: string | null;
   lessonTitle: string | null;
+  /** every question page the steps link to (the Task 1 track has two) */
+  lessonIds: string[];
   steps: WorkshopStepView[];
   /** the step to work on now (active / recheck), null when every step is passed */
   current: string | null;
