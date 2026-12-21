@@ -277,7 +277,7 @@ button.primary{background:#1d4ed8;border-color:#1d4ed8;color:#fff}code{font-size
 <h1>Allow ${esc(name)} to use your IELTS site?</h1>
 <p>${esc(name)} will be able to:</p>
 <ul><li>add tests and homework, fix them and archive them</li><li>read your answers, times and scores</li><li>save its marking and feedback on your results</li></ul>
-<p class="muted">You will go back to <b>${esc(back.host)}</b>. You can disconnect at any time on the Tests page; changing your password also disconnects it.</p>
+<p class="muted">You will go back to <b>${esc(back.host)}</b>. You can disconnect at any time on the Settings page (⚙); changing your password also disconnects it.</p>
 <form method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${esc(csrfOf(req, res))}">
 <div class="actions"><button type="submit" name="decision" value="deny">Cancel</button><button class="primary" type="submit" name="decision" value="allow" autofocus>Allow</button></div></form>`,
     back.origin);

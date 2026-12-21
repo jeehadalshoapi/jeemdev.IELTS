@@ -1,12 +1,13 @@
 /*
- * #/settings — change the username and the password (Phase 13).
+ * #/settings — change the username and the password (Phase 13), and the Claude connection (Phase 19).
  * Both need the current password. A new password logs out every other device and disconnects Claude.
  */
-import { MIN_PASSWORD_LENGTH, type AccountResponse } from '@ielts/shared';
+import { MIN_PASSWORD_LENGTH, type AccountResponse, type ConnectorResponse } from '@ielts/shared';
 import { api, ApiError } from '../lib/api';
 import { el } from '../lib/dom';
 import { fmtDate } from '../lib/format';
 import { appHeader } from './common';
+import { connectorCard } from './connector';
 
 const errorText = (e: unknown) => e instanceof ApiError
   ? (e.issues?.length ? e.issues.map(i => i.message).join(' ') : e.message)
@@ -44,7 +45,7 @@ function settingsForm(id: string, fields: HTMLElement[], button: string, run: ()
 }
 
 export async function mountSettings(root: HTMLElement): Promise<void> {
-  let acc = await api<AccountResponse>('/account');
+  let [acc, connector] = await Promise.all([api<AccountResponse>('/account'), api<ConnectorResponse>('/connector')]);
 
   const nameNow = el('p', { class: 'settings-now' });
   const passNow = el('p', { class: 'settings-now' });
@@ -98,5 +99,6 @@ export async function mountSettings(root: HTMLElement): Promise<void> {
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, '🔑 Password'), passNow,
         el('p', { class: 'settings-warn' }, 'Changing it logs out your other devices and disconnects Claude. This device stays logged in.'),
         passForm)),
+    connectorCard(connector),
     el('p', { class: 'hint' }, 'Forgot your password? Claude Code can set a new one on the server (change-password.sh).')));
 }
