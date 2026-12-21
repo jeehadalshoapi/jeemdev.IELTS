@@ -68,7 +68,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     }
   }
   console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'No console errors.');
-  ws.close(); proc.kill();
+  ws.close();
+  // On some PCs the launched msedge.exe hands over to another process, so proc.kill() alone leaves the browser
+  // running on PORT, and the next run attaches to it (still logged in). Ask the browser itself to close first.
+  try {
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
+    const bws = new WebSocket(webSocketDebuggerUrl);
+    await Promise.race([new Promise(r => bws.addEventListener('open', r)), sleep(2000)]);
+    bws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+    await Promise.race([new Promise(r => bws.addEventListener('close', r)), sleep(3000)]);
+  } catch { }
+  proc.kill();
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch { }
   process.exit(0);
 })();
