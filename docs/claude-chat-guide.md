@@ -102,10 +102,13 @@ Each Task 2 question is practised part by part: plan + introduction → Body 1 �
 - Put spelling, grammar and collocation slips in `mistakes` with `"addToLog": true`, so they reach My Mistakes. Never-again words are what the daily spelling dictations are made from.
 - After a marked full test or mock: a row in `ref-progress-history`, the skill's `level` in `set_exam`, a review page in section `reviews`, and the "Where I stand" table on `start-here`.
 - Use `update_word` / `record_vocab_result` only for flashcard self-tests done outside the site. Quizzes on the site log themselves.
+- Speaking: since 21 Dec 2026 every recording is turned into text on the site (Whisper). `get_attempt` gives each recording its `transcript`, `wordsPerMinute` and pauses. Mark fluency, vocabulary and grammar from that text; you cannot hear my pronunciation, so say so instead of guessing a band for it.
 
 ## 5. Already set up, and what is still to make
 
 **Done on 20 Dec 2026** (by Claude Code): `ws-guide` and the seven question pages; the six chains; all 25 Task 2 step tests and the 6 Task 1 step tests; the bar-chart and map Task 1 reports (Days 74 and 76); `ref-mastery` archived into `ws-guide`; the plan Days 52–86 with each test linked to its day.
+
+**Done on 21 Dec 2026** (by Claude Code): the Claude connection card moved to ⚙ Settings (address, Connected / last used, Disconnect); speech-to-text for speaking recordings switched on.
 
 **Still to make, the day before each** (and link it to its plan block):
 - the Writing part of each full mock (Days 58, 65, 72, 79): `Book mock · Writing`, typed on the site in exam mode;

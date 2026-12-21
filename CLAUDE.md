@@ -58,7 +58,7 @@ A private, single-user IELTS practice site at **https://ielts.jeemdev.net**. The
 - Site and `/mcp` refuse requests without login / token — ✅.
 
 **Owner's open to-dos (remind them briefly when relevant):**
-- Add the connector in claude.ai (README → *The Claude connector*).
+- ~~Add the connector in claude.ai~~ — done; reconnected and **connected on 2026-12-21** (Settings card shows it).
 - Set their own password (and a username) on **⚙ Settings**, then reconnect Claude in claude.ai. `initial-password.txt` no longer exists, so the production checks above can't log in by themselves: check `/health` and the other sites, and ask the owner to test logged-in pages (or from claude.ai).
 
 **Whisper (Phase 11) — on since 2026-12-21** (owner's OK). `/opt/ielts/stack/docker-compose.yml` has the `whisper` service (`ielts-whisper`, build `../jeemdev.IELTS/whisper`, internal network only, 768m / 2 CPUs, idle ≈ 190 MB) and `WHISPER_URL: http://ielts-whisper:8080` on the app; the same file is in the contaboserver repo, `stack-ielts/`, on **`main`** (the `add-ielts` branch was merged and is gone). `deploy.sh` (`up -d --build`) rebuilds it from cache. Fixed on the day: `whisper-server --convert` writes its temp WAV into the working folder, so the image now runs in `/app/work` (owned by the whisper user); before that every webm failed with "FFmpeg conversion failed". Checked: a spoken webm clip came back word for word in ≈ 2 s; `/inference` answers `{text}`. No recordings existed yet, so nothing was back-filled. Logs: `docker logs ielts-app | grep whisper`.
@@ -243,6 +243,7 @@ web/     Vite + TypeScript, hash router (web/src/main.ts): #/  #/done  #/worksho
 - OAuth authorization codes live in memory for 5 minutes: a deploy in the middle of a sign-in loses the code (Claude shows an error; connecting again works).
 - **Headless Edge for the e2e checks** runs with a fake, always-allowed microphone (`--use-fake-device-for-media-stream`, in `cdp.cjs`). Its speech synthesis has voices but an utterance never ends there, so the e2e only checks that playback starts; to test silences the e2e transcript starts with `[pause 4]`.
 - **MediaRecorder webm files have no duration in their header**, so a player shows 0:00 until played; the browser-measured length is stored in `files.duration_sec` and shown next to it.
+- **Leftover headless Edge (fixed 2026-12-21):** on the second PC the launched `msedge.exe` hands over to another process, so `proc.kill()` missed it, Edge stayed on port 9333 and the next `cdp.cjs` run attached to it, still logged in (looked like a login bypass; it was not: `/oauth/authorize` 302s to `/login`). `cdp.cjs` now sends `Browser.close` first. If a run starts already logged in, look for `msedge.exe` with `ielts-e2e` in its command line. Also: `settings13.cjs` changes the password until the server restarts, so run it last or restart after it.
 - `cross-device.laptop.cjs` always prints two `ERR_INTERNET_DISCONNECTED` lines: they come from its deliberate offline step.
 - **PostgreSQL `jsonb` does not keep the order of object keys** (shorter keys first). Anything shown in a fixed order (feedback `criteria`) must be sorted on the page.
 - **Second PC (`d:\programing\webs\IELTS`, Dec 2026):** no `python` at all; use `node -e` or the Edit tool for scripted edits. The contaboserver checkout path above is on the first PC.
