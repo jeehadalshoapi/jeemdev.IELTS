@@ -22,7 +22,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1
  && useradd --system --uid 10001 --home /app whisper
 COPY --from=build /src/build/bin/whisper-server /app/whisper-server
 COPY --from=build /src/models/ggml-base.en.bin /app/models/ggml-base.en.bin
-WORKDIR /app
+# --convert writes its temporary WAV into the working folder, so it must be writable by the whisper user
+RUN mkdir -p /app/work && chown whisper /app/work
+WORKDIR /app/work
 USER whisper
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD curl -fsS http://127.0.0.1:8080/ >/dev/null || exit 1
